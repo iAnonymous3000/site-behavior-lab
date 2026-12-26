@@ -1,5 +1,5 @@
 // Rehearsals exercise the same scheduler, CLI, receipt checks and offline reader
-// as the pilot. The loopback fixtures use shorter waits and skip public DNS.
+// as the pilot. Only the short rehearsal reduces waits. Neither uses public DNS.
 import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -18,14 +18,34 @@ import { auditV3Coverage, checkBaseline, parse, sha256, visitIdentity } from "..
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const writeNew = (file: string, bytes: Buffer) => writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
 
-async function fixtures() {
+async function fixtures(full: boolean) {
+  let slot = 0, unexpected = 0;
+  const counts = Array<number>(5).fill(0);
+  const vendors = () => {
+    if (!slot) return []; // Separate preflight.
+    const site = siteIndex(slot, 10, "controlled"), round = (slot - 1) % 3;
+    if (site === 9) return [round];
+    return Array.from({ length: site === 8 ? round : site % 4 }, (_, i) => i);
+  };
   let fresh = 0, dirty = 0;
   const server = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    if (full) {
+      const host = req.headers.host?.split(":")[0];
+      const vendor = /^vendor-([0-2])\.localhost$/.exec(host ?? "");
+      const target = "case-" + siteIndex(slot || 1, 10, "controlled") + ".localhost";
+      if (req.method !== "GET") unexpected++;
+      else if (host === target && req.url === "/") counts[0]++;
+      else if (host === target && req.url === "/fresh") counts[1]++;
+      else if (vendor && req.url === "/script.js") counts[2 + Number(vendor[1])]++;
+      else unexpected++;
+    }
     if (req.url === "/fresh") fresh++;
     if (req.url === "/dirty") dirty++;
     if (req.url !== "/") return res.end("");
-    const vendor = req.headers.host?.startsWith("south.") ? '<script src="http://vendor.localhost:' + port + '/script.js"></script>' : "";
+    const vendor = full
+      ? vendors().map(n => '<script src="http://vendor-' + n + '.localhost:' + port + '/script.js"></script>').join("")
+      : req.headers.host?.startsWith("south.") ? '<script src="http://vendor.localhost:' + port + '/script.js"></script>' : "";
     res.setHeader("Content-Type", "text/html");
     res.end(`<!doctype html><title>Local rehearsal</title><link rel="icon" href="data:,">
       <script>
@@ -37,17 +57,18 @@ async function fixtures() {
   await once(server, "listening");
   const { port } = server.address() as { port: number };
   return {
-    targets: ["north", "south"].map(site => `http://${site}.localhost:${port}/`),
-    reset() { fresh = dirty = 0; },
+    targets: (full ? Array.from({ length: 10 }, (_, i) => "case-" + i) : ["north", "south"]).map(site => `http://${site}.localhost:${port}/`),
+    reset(index: number) { slot = index; fresh = dirty = unexpected = 0; counts.fill(0); },
+    received(digest: string) { return { slot, sha256: digest, counts: [...counts], unexpected }; },
     confirmed() { return fresh === 1 && dirty === 0; },
     close() { if (server.listening) server.close(); }
   };
 }
 
-async function visit(url: string, file: string, mode: ExecutionMode, fixture?: Awaited<ReturnType<typeof fixtures>>) {
-  fixture?.reset();
+async function visit(url: string, file: string, mode: ExecutionMode, fixture?: Awaited<ReturnType<typeof fixtures>>, slot = 0) {
+  fixture?.reset(slot);
   const startedMs = Date.now();
-  const childMode = fixture ? (mode === "examples" ? "examples-preflight" : "rehearsal") : mode;
+  const childMode = fixture && mode !== "controlled" ? (mode === "examples" ? "examples-preflight" : "rehearsal") : mode;
   const task = promisify(execFile)(process.execPath, [
     path.join(__dirname, "acquire.js"), childMode, url, file
   ], { timeout: 210_000 });
@@ -167,11 +188,12 @@ export async function runFieldwork(args: string[]) {
   const prepareExamples = action === "--prepare-examples" && args.length === 2;
   const pilot = action === "--permitted-pilot" && args.length === 4;
   const repeat = action === "--repeat-examples" && args.length === 4;
-  if (!preparePilot && !prepareExamples && !pilot && !repeat && args.length &&
+  const full = action === "--rehearse-pilot" && args.length === 2;
+  if (!full && !preparePilot && !prepareExamples && !pilot && !repeat && args.length &&
       !(action === "--rehearse" && args.length === 2)) {
-    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR | --prepare-examples PLAN | --repeat-examples PLAN SHA256 DIR | --summarize-examples DIR]");
+    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --rehearse-pilot DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR | --prepare-examples PLAN | --repeat-examples PLAN SHA256 DIR | --summarize-examples DIR]");
   }
-  const mode: ExecutionMode = prepareExamples || repeat ? "examples" : preparePilot || pilot ? "pilot" : "rehearsal";
+  const mode: ExecutionMode = full ? "controlled" : prepareExamples || repeat ? "examples" : preparePilot || pilot ? "pilot" : "rehearsal";
   const supplied = pilot || repeat ? readFileSync(input) : null;
   if (supplied && sha256(supplied) !== planPathOrDigest) throw new Error("Frozen plan digest mismatch");
   const frozen = supplied && readPlan(supplied);
@@ -189,7 +211,8 @@ export async function runFieldwork(args: string[]) {
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("Expected a full source revision");
   process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT = commit;
 
-  const fixture = await fixtures();
+  const local = mode === "rehearsal" || full;
+  const fixture = await fixtures(full);
   try {
     // Determine the CLI identity before locking the plan or contacting a target.
     // This separate local check is never used as one of the planned attempts.
@@ -211,8 +234,8 @@ export async function runFieldwork(args: string[]) {
       return;
     }
 
-    if (mode !== "rehearsal") fixture.close();
-    const requested = mode === "rehearsal" ? input : output;
+    if (!local) fixture.close();
+    const requested = local ? input : output;
     const directory = requested ? path.resolve(requested) : mkdtempSync(path.join(tmpdir(), "sbl-rehearsal-"));
     if (requested) mkdirSync(directory, { mode: 0o700 });
     mkdirSync(path.join(directory, "reports"));
@@ -231,13 +254,15 @@ export async function runFieldwork(args: string[]) {
       const earliest = (finished.get(key) ?? 0) + spacingMs[mode];
       while (Date.now() < earliest) await sleep(earliest - Date.now() + 1);
       const file = path.join(__dirname, "slot-" + slot + ".json");
-      const result = await visit(plan.targets[index], file, mode, mode === "rehearsal" ? fixture : undefined);
+      const result = await visit(plan.targets[index], file, mode, local ? fixture : undefined, slot);
       const { receipt, report } = result;
       finished.set(key, receipt.finishedMs);
       if (report) {
         const reportId = report.reportId;
         writeNew(path.join(directory, "reports", reportId + ".json"), result.bytes);
-        attempts.push({ slot, receipt, reportId, sha256: sha256(result.bytes) });
+        const digest = sha256(result.bytes);
+        if (full) writeNew(path.join(directory, "receiver-" + slot + ".json"), json(fixture.received(digest)));
+        attempts.push({ slot, receipt, reportId, sha256: digest });
       } else {
         attempts.push({ slot, receipt, failure: result.failure });
       }

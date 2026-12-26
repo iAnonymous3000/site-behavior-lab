@@ -22,9 +22,11 @@ export async function confirmBrowserExit(exited: Promise<void>): Promise<boolean
 async function acquire() {
   const [mode, url, destination] = process.argv.slice(2);
   const examples = mode === "examples" || mode === "examples-preflight";
-  const local = mode === "rehearsal" || mode === "examples-preflight";
-  if (!local) process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX = "1";
-  if (local ? !/^http:\/\/(north|south)\.localhost:\d+\/$/.test(url)
+  const controlled = mode === "controlled";
+  const local = controlled || mode === "rehearsal" || mode === "examples-preflight";
+  if (!local || controlled) process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX = "1";
+  if (controlled ? !/^http:\/\/case-[0-9]\.localhost:\d+\/$/.test(url)
+    : local ? !/^http:\/\/(north|south)\.localhost:\d+\/$/.test(url)
     : (mode !== "pilot" && !examples) || !url.startsWith("https://")) throw new Error("Unexpected visit");
 
   const observation = {
@@ -55,7 +57,7 @@ async function acquire() {
       ...(local ? {
         allowLoopbackFixture: true,
         resolveCnameChain: async () => ({ chain: [], terminated: true }),
-        passiveDwellMs: 350, scrollDwellMs: 350, inputDwellMs: 350
+        ...(!controlled && { passiveDwellMs: 350, scrollDwellMs: 350, inputDwellMs: 350 })
       } : {})
     }),
     stderr: (message) => {

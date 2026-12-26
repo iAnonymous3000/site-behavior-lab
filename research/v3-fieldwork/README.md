@@ -204,6 +204,30 @@ storage start empty. The rehearsal shortens the three dwell settings to
 350 ms and the minimum gap between visits to 100 ms. It bypasses public DNS
 and the public scan proxy. The audit command reads the saved files offline.
 
+To test the actual scheduling delay and CLI dwell settings from a clean
+commit, use the full local rehearsal. Allow about 2½ to 3 hours. As above,
+the preflight is separate. All thirty slots use HTTP on a single random
+loopback port. This exercises neither public DNS nor the public proxy.
+The command accepts only a new output directory, never a list of sites.
+
+```sh
+work=$(mktemp -d)
+npm run --silent test:v3:fieldwork -- --rehearse-pilot "$work/full"
+npm run --silent test:v3:fieldwork -- --audit "$work/full"
+```
+
+The `controlled` plan fixes ten hosts and enforces at least five minutes
+between one CLI exit and the next launch. The first eight pages load
+zero, one, two or three local vendor scripts on each visit. One page adds
+a vendor each round. The last switches between three different vendors,
+one per visit. The reader checks each report against both the planned
+pattern and the HTTP server's counters in `receiver-N.json`. The counters
+cover the page, its fresh-storage check and each vendor. Each file includes
+the slot and the exact report digest. Missing, extra or wrongly attributed
+responses cannot pass as agreement. These are operator-controlled checks.
+They cannot supply the independent observations or permitted sites for the
+[proposed field pilot](PILOT.md).
+
 The runner records the exact plan, a ledger and each usable CLI report.
 Each slot gets one CLI process. Its receipt records the start and finish
 in Unix milliseconds, the CLI and Chromium PIDs, a SHA-256 hash of the
@@ -212,7 +236,7 @@ and whether the browser exited. If CLI cleanup returns first, the runner
 waits up to five additional seconds for the browser process to exit. A
 missing exit event still excludes the triplet. These local observations
 cannot independently authenticate the operator or prove the process started fresh.
-The page storage signal is available only in rehearsal mode.
+Only the two local rehearsals have the page storage signal.
 
 For runs with receipts, the baseline must fit between CLI launch and the
 report timestamp. The audit marks a longer visit `visit-duration-inconsistent`.

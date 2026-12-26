@@ -4,6 +4,10 @@ This draft authorizes no collection. The proposed sample sizes limit the
 work needed to test the procedure. Neither exercise can support a release
 decision or a population estimate.
 
+The [full local rehearsal](README.md#run-a-controlled-rehearsal) tests the
+30-slot schedule against fixed loopback pages. Its results stay separate
+from both proposed samples below.
+
 ## Repeated visits on ten sites
 
 1. Before acquisition, freeze an ordered list of ten permitted HTTPS
@@ -47,9 +51,10 @@ observation time. Loading a consent platform alone cannot answer this.
   two reviewers independently retain timestamped visual evidence, its digest
   and provenance. Each chooses present, absent or uncertain. A preselected
   blind third reviewer resolves disagreements with their own label. An
-  unresolved view stays uncertain. Stop before labeling if the required
-  [hosted commitment workflow](../../docs/calibration-pilot-runbook.md)
-  remains unavailable.
+  unresolved view stays uncertain. Before labeling, verify a hosted commitment covering this exact
+  consent protocol and frame. The existing
+  [CNAME producer](../../docs/calibration-pilot-runbook.md) covers a
+  different study and cannot authorize this one.
 * Tabulate the four outcomes for known predictions and references, plus
   unknown prediction only, unknown reference only and both unknown. The
   seven counts must sum to twelve. Use disagreements to refine the next

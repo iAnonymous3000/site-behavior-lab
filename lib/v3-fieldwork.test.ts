@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { auditAttemptLedger, exampleSnapshot, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
+import { auditAttemptLedger, exampleSnapshot, matchesLocalReceiver, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
 import { confirmBrowserExit } from "../research/v3-fieldwork/acquire";
 import { runFieldwork, runPlannedSlots } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
@@ -56,7 +56,7 @@ test("a refusal stops only the affected fieldwork site and keeps later slot numb
     { httpStatus: 200, loadOutcome: "consent-wall" as const },
     { httpStatus: 200, loadOutcome: "bot-wall" as const }
   ];
-  for (const mode of ["pilot", "examples", "rehearsal"] as const) {
+  for (const mode of ["pilot", "controlled", "examples", "rehearsal"] as const) {
     const slots: number[] = [];
     await runPlannedSlots(mode, 8, async (slot, index) => {
       slots.push(slot);
@@ -64,7 +64,7 @@ test("a refusal stops only the affected fieldwork site and keeps later slot numb
       return refusals[index] ?? { httpStatus: 200, loadOutcome: "ok" };
     });
     assert.deepEqual(slots, mode === "rehearsal" ? Array.from({ length: 24 }, (_, i) => i + 1)
-      : mode === "pilot" ? [1, 4, 7, 10, 13, 16, 19, 20, 21, 22, 23, 24]
+      : mode !== "examples" ? [1, 4, 7, 10, 13, 16, 19, 20, 21, 22, 23, 24]
       : [1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 23, 24]);
   }
 });
@@ -248,6 +248,49 @@ function contacts(index: number, ...domains: string[]) {
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
   return report;
 }
+
+test("the full local rehearsal accepts only the fixed ten hosts, one port and pilot spacing", async () => {
+  const targets = Array.from({ length: 10 }, (_, i) => "http://case-" + i + ".localhost:8080/");
+  const plan = { targets, mode: "controlled", minimumSpacingMs: 300_000, producerAndConditionsSha256: "1".repeat(64) };
+  const read = (changes = {}) => readPlan(Buffer.from(JSON.stringify({ ...plan, ...changes })));
+  assert.deepEqual(read().targets, targets);
+  for (const targetsChanged of [targets.slice(1), targets.toReversed(),
+    ...["https://other.example/", "https://case-1.localhost:8080/", "http://case-1.localhost:8081/",
+      "http://user@case-1.localhost:8080/", targets[1] + "page"].map(url => targets.with(1, url))]) {
+    assert.throws(() => read({ targets: targetsChanged }));
+  }
+  assert.throws(() => read({ minimumSpacingMs: 299_999 }));
+  assert.throws(() => read({ mode: "pilot" }));
+  await assert.rejects(runFieldwork(["--rehearse-pilot", "out", "https://other.example/"]), /Usage/);
+});
+
+test("receiver agreement requires the planned responses, exact vendor, slot and report digest", () => {
+  const report = trial(1);
+  const first = report.targetUrl = "http://case-9.localhost:8090/";
+  const vendor = "http://vendor-0.localhost:8090/script.js";
+  const row = report.leadArm.network[0];
+  report.leadArm.network = [first, first + "fresh", vendor].map(url => ({
+    ...row, url, method: "GET", status: 200, redirectChain: []
+  }));
+  const digest = "a".repeat(64);
+  const observed = { slot: 28, sha256: digest, counts: [1, 1, 1, 0, 0], unexpected: 0 };
+  const agrees = (changes = {}, slot = 28) => matchesLocalReceiver(report,
+    Buffer.from(JSON.stringify({ ...observed, ...changes })), slot, digest);
+  assert.equal(agrees(), true);
+  for (const change of [{ slot: 27 }, { sha256: "b".repeat(64) }, { unexpected: 1 }, { extra: true },
+    { counts: [1, 1, 0, 1, 0] }]) assert.equal(agrees(change), false);
+  assert.equal(agrees({ slot: 29 }, 29), false);
+  const script = report.leadArm.network[2];
+  for (const url of [vendor + "?query", vendor.replace("8090", "8091"), vendor.replace("0.", "1.")]) {
+    script.url = url;
+    assert.equal(agrees(), false);
+  }
+  script.url = vendor;
+  script.status = 503;
+  assert.equal(agrees(), false);
+  report.leadArm.network.pop();
+  assert.equal(agrees({ counts: [1, 1, 0, 0, 0] }), false);
+});
 
 test("A/A measures every pair in slot order, even when equal counts conceal vendor changes", () => {
   const visits = [contacts(1, "a.example", "b.example"), contacts(2, "a.example", "c.example"),

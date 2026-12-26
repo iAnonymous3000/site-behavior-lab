@@ -16,18 +16,21 @@ function exact(value: unknown, ...keys: string[]): value is Record<string, unkno
     isDeepStrictEqual(Object.keys(value).sort(), keys.sort());
 }
 
-export const spacingMs = { rehearsal: 100, pilot: 300_000, examples: 300_000 } as const;
+export const spacingMs = { rehearsal: 100, controlled: 300_000, pilot: 300_000, examples: 300_000 } as const;
 export type ExecutionMode = keyof typeof spacingMs;
 
 export function readPlanTargets(value: unknown, mode?: ExecutionMode): string[] {
   if (!Array.isArray(value) || !value.length) throw new Error("Missing planned targets");
-  if (mode && mode !== "examples" && value.length !== (mode === "pilot" ? 10 : 2)) throw new Error("Wrong number of planned targets");
+  if (mode && mode !== "examples" && value.length !== (mode === "rehearsal" ? 2 : 10)) throw new Error("Wrong number of planned targets");
   const sites = new Set<string>();
   for (const address of value) {
     if (typeof address !== "string" || !URL.canParse(address)) throw new Error("Invalid target");
     const url = new URL(address);
     const site = partyKey(url.hostname);
-    const accepted = mode === "rehearsal"
+    const accepted = mode === "controlled"
+      ? url.protocol === "http:" && !!url.port && url.hostname === "case-" + sites.size + ".localhost" &&
+        url.port === new URL(value[0]).port
+      : mode === "rehearsal"
       ? url.protocol === "http:" && !!url.port && ["north.localhost", "south.localhost"].includes(url.hostname)
       : url.protocol === "https:" && (!mode || !(url.hostname === "localhost" || url.hostname.endsWith(".localhost")));
     if (address !== url.origin + "/" || !accepted || sites.has(site)) {
@@ -52,7 +55,7 @@ export function readPlan(bytes: Buffer) {
     mode = "examples";
     manifestSha256 = plan.manifestSha256;
   } else if (exact(plan, "targets", "producerAndConditionsSha256", "mode", "minimumSpacingMs")) {
-    if ((plan.mode !== "rehearsal" && plan.mode !== "pilot") || plan.minimumSpacingMs !== spacingMs[plan.mode]) {
+    if ((plan.mode !== "rehearsal" && plan.mode !== "controlled" && plan.mode !== "pilot") || plan.minimumSpacingMs !== spacingMs[plan.mode]) {
       throw new Error("Invalid execution mode or spacing");
     }
     mode = plan.mode;
@@ -112,7 +115,7 @@ function checkReceipts(mode: ExecutionMode, count: number) {
       profiles.add(profileSha256);
     }
     if (typeof emptyProfile !== "boolean" || typeof browserExited !== "boolean" ||
-        (mode !== "rehearsal" ? freshStorageSignal !== null : typeof freshStorageSignal !== "boolean")) {
+        (mode === "rehearsal" || mode === "controlled" ? typeof freshStorageSignal !== "boolean" : freshStorageSignal !== null)) {
       throw new Error("Invalid isolation record");
     }
     return receipt;
@@ -183,6 +186,34 @@ function measureNetwork(group: ScanReportV3[], slots: number[]) {
   };
 }
 
+// The loopback server stores counters only. Project the saved trace onto
+// the same five cells without counting a blocked request as a delivery.
+export function matchesLocalReceiver(report: ScanReportV3, bytes: Buffer, slot: number, digest: string) {
+  const counts = [0, 0, 0, 0, 0];
+  // Check the intended pattern too. Missing the same request in both records
+  // must fail. The last triplet rotates vendors while keeping the count fixed.
+  const site = siteIndex(slot, 10, "controlled");
+  const round = (slot - 1) % 3;
+  const expected = site === 9 ? ["100", "010", "001"][round]
+    : ["000", "100", "110", "111"][site === 8 ? round : site % 4];
+  const origin = new URL(report.targetUrl);
+  for (const row of report.leadArm.network) {
+    if (row.status !== 200 || row.method !== "GET" || row.redirectChain.length || row.shields.blocked ||
+        row.fromServiceWorker || row.preflightAnsweredLocally) return false;
+    const url = new URL(row.url);
+    if (url.origin === origin.origin && (url.pathname === "/" || url.pathname === "/fresh")) {
+      counts[url.pathname === "/" ? 0 : 1]++;
+    } else {
+      const vendor = /^vendor-([0-2])\.localhost$/.exec(url.hostname);
+      if (!vendor || url.protocol !== origin.protocol || url.port !== origin.port || url.pathname !== "/script.js") return false;
+      counts[2 + Number(vendor[1])]++;
+    }
+    if (url.href !== url.origin + url.pathname) return false;
+  }
+  return isDeepStrictEqual(counts, [1, 1, ...Array.from(expected, Number)]) &&
+    isDeepStrictEqual(parse(bytes, 2048), { slot, sha256: digest, counts, unexpected: 0 });
+}
+
 export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read: (file: string) => Buffer) {
   const plan = readPlan(planBytes);
   const ledger = parse(ledgerBytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
@@ -228,7 +259,8 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       }
       seen.add(id);
       const bytes = read("reports/" + id + ".json");
-      if (sha256(bytes) !== entry.sha256) throw new Error("Report digest mismatch");
+      const digest = sha256(bytes);
+      if (digest !== entry.sha256) throw new Error("Report digest mismatch");
       const report = parse(bytes, SERVER_STORED_REPORT_JSON_MAX_BYTES) as ScanReportV3;
       if (validateScanReportV3(report).length || report.reportId !== id ||
           new Date(report.scannedAt).toISOString() !== report.scannedAt) {
@@ -253,9 +285,11 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       if (visitIdentity(report) !== plan.producerAndConditionsSha256) return { slot, status: "producer-or-conditions-changed" };
       if (report.comparisonArms.length || report.comparisons.length) return { slot, status: "multiple-arms" };
       checkBaseline(report, "cli");
-      // checkBaseline verified the canonical domain against the final URL.
+      if (mode === "controlled" && !matchesLocalReceiver(report, read("receiver-" + slot + ".json"), slot, digest)) {
+        return { slot, status: "receiver-disagreement" };
+      }
       // Distinct planned sites can all redirect to the same landing page.
-      if ((mode === "pilot" || mode === "examples") && report.canonicalDomain !== partyKey(new URL(target).hostname)) {
+      if (mode && mode !== "rehearsal" && report.canonicalDomain !== partyKey(new URL(target).hostname)) {
         return { slot, status: "off-site-destination" };
       }
       const c = report.leadArm.conditions;
