@@ -5,6 +5,7 @@ import { networkSummary, pageConflict } from "./location";
 import { readbackMatches } from "./consent";
 import { channelCounts, channels, timeline } from "./activity";
 import { isThirdParty, partyKey } from "../../domain-utils";
+import { domainSource } from "../domain-sources";
 import { lookupEntityV3 } from "../entity-catalog";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
@@ -382,9 +383,11 @@ function dataNotes(file: Case, rows: Sample[]) {
 
 export function inventory(file: Case, all: Sample[]) {
   const site = new URL(file.origin).hostname;
+  const priority = (s: Sample) => Number(s.usable) * 2 + Number(s.profile >= 0);
   const entries = new Map<string, {
     site: string; thirdParty: boolean; service: string | null; attempts: number; responses: number;
-    scripts: number; posts: number; after: number; formats: Set<string>; observations: Sample[]
+    scripts: number; posts: number; after: number; formats: Set<string>;
+    example: { sample: Sample; pointer: string }; documentation: ReturnType<typeof domainSource>
   }>();
   for (const sample of all) if (sample.visit) {
     const v = sample.visit;
@@ -397,12 +400,17 @@ export function inventory(file: Case, all: Sample[]) {
       if (!formats.has(site)) formats.set(site, new Set());
       formats.get(site)!.add(item.format);
     }
-    for (const r of v.recipients) {
+    for (const [index, r] of v.recipients.entries()) {
+      const example = { sample, pointer: sample.path + "/recipients/" + index };
       const entry = entries.get(r.site) ?? {
         site: r.site, thirdParty: isThirdParty(site, r.site), service: r.site === "googletagmanager.com" ? "Shared Google script host" : lookupEntityV3(r.site)?.entity ?? null,
-        attempts: 0, responses: 0, scripts: 0, posts: 0, after: 0, formats: new Set<string>(), observations: [] as Sample[]
+        attempts: 0, responses: 0, scripts: 0, posts: 0, after: 0, formats: new Set<string>(), example, documentation: domainSource(r.site)
       };
-      entry.observations.push(sample);
+      // Prefer a 2xx row, then a usable visit and then an experimental visit.
+      const sameOutcome = Boolean(r.responses) === Boolean(entry.responses);
+      if ((r.responses && !entry.responses) || (sameOutcome && priority(sample) > priority(entry.example.sample))) {
+        entry.example = example;
+      }
       entry.attempts += r.attempts; entry.responses += r.responses;
       entry.scripts += r.scripts; entry.posts += r.posts; entry.after += r.afterDecision;
       for (const format of formats.get(r.site) ?? []) entry.formats.add(format);

@@ -22,6 +22,7 @@ import { MCP_BYTES } from "./v3/cases/mcp-rpc";
 import { findingsCommand } from "./v3/cli/journey";
 import { publicService } from "./v3/online/public-service";
 import { analyze } from "./v3/online/analysis";
+import { domainGuide, domainSource } from "./v3/domain-sources";
 import { renderTsxComponent } from "./v3-test-render";
 import { channelCounts, requestSummary } from "./v3/online/activity";
 import { startTrace } from "./v3/journey/trace";
@@ -603,6 +604,48 @@ test("an earlier complete flag cannot establish absence in Clarity or Zaraz fiel
     assert.equal(sample.visit?.observed.requests.at(-1)?.complete, false);
     assert.match(markdown(original, report), /Fields · Not fully read/);
     assert.equal(JSON.stringify(original), raw);
+  }
+});
+
+test("dated sources stay separate from contacts and point to a response when the first attempt failed", () => {
+  const file = measured();
+  const visits = file.profiles.filter(p => p.variant === "default").map(p => p.visits[0]);
+  const entry = (site: string, yes: boolean) => ({
+    site, attempts: 1, responses: Number(yes), scripts: 0, posts: 0, firstResponse: yes ? 200 : null,
+    afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0
+  });
+  for (const [index, visit] of visits.entries()) {
+    visit.recipients.push(entry("digitalgov.gov", index === 1), entry("googletagmanager.com", false));
+  }
+  const bundle = seal(file);
+  const before = JSON.stringify(bundle);
+  const result = analyze(bundle);
+  const row = result.recipients.find(r => r.site === "digitalgov.gov")!;
+  assert.equal(row.responses, 1);
+  assert.equal(row.example.sample.round, 2);
+  const cited = studyView(bundle, "cited", result);
+  const reference = cited.questions.find(q => q.question.includes("digitalgov.gov"))!;
+  assert.deepEqual(reference.pointers, [row.example.pointer]);
+  assert.match(reference.answer, /U.S. General Services Administration/);
+  assert.match(reference.next, /digital.gov\/guides\/dap/);
+  assert.match(cited.questions.find(q => q.question.includes("googletagmanager.com"))!.answer, /Attempt only.*cannot distinguish/);
+  const full = markdown(bundle, result);
+  assert.ok(full.includes(row.example.pointer) && full.includes("https://digital.gov/guides/dap/"));
+  const view = renderTsxComponent("app/investigate/online-report.tsx", "OnlineReport", { bundle });
+  assert.match(view, /Source · U.S. General Services Administration/);
+  assert.match(view, /rel="noopener noreferrer"/);
+  assert.ok(view.includes("2xx response · " + row.example.sample.id));
+  assert.doesNotMatch(JSON.stringify(studyView(bundle, "reduced", result)), /digitalgov|github|digital.gov|googletagmanager|General Services/);
+  assert.equal(JSON.stringify(bundle), before);
+  for (const fake of ["__proto__", "constructor", "google.com.example.org", "notgoogle.com", "sub.google.com"]) {
+    assert.equal(domainSource(fake), null);
+  }
+  for (const source of Object.values(domainGuide.sources)) {
+    for (const url of [source.url, source.program].filter(Boolean)) {
+      const parsed = new URL(url!);
+      assert.equal(parsed.protocol, "https:");
+      assert.equal(parsed.username + parsed.password, "");
+    }
   }
 });
 

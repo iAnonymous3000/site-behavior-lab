@@ -21,6 +21,30 @@ same company can cross the scanner's registrable-domain boundary.
    the observed request. Report a disputed label with the redacted host,
    capture ID and supporting source. Keep private URLs out of public issues.
 
+## Dated sources in an investigation
+
+The [source guide](../lib/v3/domain-sources.ts) has a separate role from
+the entity catalog. It records which service or organization documented a
+use of a domain on the review date. A fit requires an exact domain group.
+It does not replace a catalog entry, identify a corporate parent, combine
+groups or change any party, tracking or response count. Earlier visits can
+predate the guide. A publisher’s current page can also change.
+
+For example, [Google’s tag guide](https://developers.google.com/tag-platform/security/guides/csp?hl=en)
+describes several uses of the same script host. Check the product route
+and the event separately. The [Digital Analytics Program code](https://github.com/digital-analytics-program/gov-wide-code/blob/27c2f2a0533661db3d1a28f4b8c7e129d1c95840/README.md)
+names a script under `digitalgov.gov`. [Digital.gov](https://digital.gov/guides/dap/)
+names the agency providing that program. The registrable domain alone
+cannot establish that the program ran on a particular page.
+
+Open a destination in the investigation to see a 2xx example where one
+exists, or an attempt when none was recorded. Inspect the actual evidence
+before following an external reference. The page makes no background lookup.
+Cited exports include source URLs and visit pointers. Reduced exports omit
+both. An offline reader can consult `interpretation.domainGuide` in
+[the methodology](https://sitebehavior.org/agents/methodology.json)
+without sending the subject of the investigation to a lookup service.
+
 ## Checking a domain group
 
 The first visit in each December 19, 2026 report puts these rows under

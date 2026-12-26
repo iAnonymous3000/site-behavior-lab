@@ -2,7 +2,7 @@
  * server. Reduced output is a separate allowlist. Never redact by searching
  * page strings or by serializing a Casebook, Bundle, Analysis or Sample. */
 import { analyze, type Analysis } from "../online/analysis";
-import { alternative, investigationBrief, traces, type BriefLine } from "../online/brief";
+import { alternative, destinationNotes, investigationBrief, traces, type BriefLine } from "../online/brief";
 import type { Bundle } from "../online/evidence";
 import { METRICS, ratio, type Metric } from "../online/observations";
 import { cited } from "../online/references";
@@ -82,6 +82,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
       limit: (t.usable ? "" : "Inconclusive visit. ") + "The sender may be a page or a worker. No exact attribution is available.",
       next: "Check the recorded response and coverage in the original visit.", pointers: t.pointers
     });
+    questions.push(...destinationNotes(analysis));
     for (const d of source.services) questions.push({
       id: "service-" + questions.length, question: "Did a notice name " + d.name + "?",
       answer: d.answer, limit: "Aliases, exclusions and linked documents may change the reading.",

@@ -1,6 +1,7 @@
 /** Six questions shared by the report, printable brief and offline clients.
  * Keep the selected example tied to one request in one visit. Cross-profile
  * IDs are never joined. Inconclusive slots stay in the coverage table. */
+import { domainGuide } from "../domain-sources";
 import { isThirdParty } from "../../domain-utils";
 import { response } from "../journey/findings";
 import type { Analysis } from "./analysis";
@@ -68,6 +69,25 @@ export type Trace = ReturnType<typeof traces>[number];
 export type BriefLine = {
   id: string; question: string; answer: string; limit: string; next: string; pointers: string[]
 };
+
+/** Attach external documentation separately from the browser pointer.
+ * Only a cited export may include the site or the external source URLs. */
+export function destinationNotes(result: Analysis): BriefLine[] {
+  return result.recipients.flatMap((r, i) => {
+    const doc = r.documentation;
+    if (!doc) return [];
+    const example = r.example.sample;
+    return [{
+      id: "destination-" + i, question: "Who documents use of " + r.site + "?",
+      answer: example.id + (r.responses ? " · 2xx response recorded, possibly cached. " : " · Attempt only, no 2xx response. ") +
+        (example.usable ? "" : "Inconclusive visit. ") + doc.organization + " · " + doc.basis,
+      limit: "This reference cannot establish ownership, delivery or downstream use for an individual request.",
+      next: "Check the host and route against the source reviewed " + domainGuide.reviewed + " · " +
+        doc.url + (doc.program ? " · Program operator · " + doc.program : ""),
+      pointers: [r.example.pointer]
+    }];
+  });
+}
 
 export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trace[]): BriefLine[] {
   const host = new URL(bundle.evidence.origin).hostname;
@@ -156,6 +176,6 @@ export function alternative(line: BriefLine) {
     return "The clause may apply to another product, location or purpose. A linked document could narrow its scope.";
   }
   if (line.id === "data") return "An apparent personal field may carry a placeholder or synthetic value.";
-  if (line.id === "recipient") return "A shared host may serve static content or proxy traffic for another operator.";
+  if (line.id === "recipient" || line.id.startsWith("destination-")) return "A shared host may serve static content or proxy traffic for another operator.";
   return "Timing, a prior page in this profile, or a site experiment could change this observation.";
 }

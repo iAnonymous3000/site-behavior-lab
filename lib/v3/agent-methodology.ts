@@ -1,3 +1,4 @@
+import { domainGuide } from "./domain-sources";
 import { siteUrl } from "../site-url";
 import type { families } from "./measurement-coverage";
 import type { ProbeCoverageStatus, ScanArmV3 } from "./schema";
@@ -144,6 +145,7 @@ export function agentMethodologyV3() {
       rule: "Use only an eligible recorded comparison for the named axis and arm IDs. Deltas are variant minus baseline. Null or withheld differences are unknown. Separate visits can vary, so a difference cannot establish causation."
     },
     interpretation: {
+      domainGuide,
       requestBreakdown: "Each counted third-party row appears once. largest groups up to five final registrable domains. index is the zero-based position of an example in the visit's network array. visualResources includes image, font, stylesheet and media rows. unconfirmed overlaps the types. Other final domains and rows counted only for an earlier redirect are separate. These groups establish neither ownership nor purpose.",
       version: "sbl-visit-findings/1 interpretationVersion 3. The source preserves what was recorded. Interpret it with the current findings. Earlier files may lack these qualifications.",
       visits: "For each visit, lead contains the regenerated finding and its evidence pointer. The probes array lists current status, bounded reasons and source paths. A null status is unrecorded. checks lists joint eligibility gaps by detector. An empty list of gaps does not validate accuracy.",

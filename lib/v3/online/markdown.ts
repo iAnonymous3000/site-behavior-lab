@@ -5,7 +5,7 @@ import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, STOP } from "./observations";
 import { describeFlow, writerLabel } from "./flow-findings";
-import { investigationBrief, traces } from "./brief";
+import { destinationNotes, investigationBrief, traces } from "./brief";
 import { evidenceRows } from "./references";
 import { keyFingerprint } from "./signature";
 
@@ -143,6 +143,13 @@ export function markdown(bundle: Bundle, result: Analysis) {
   for (const r of result.recipients) {
     lines.push("| `" + r.site + "`" + (r.service ? " · " + r.service : "") + " | " + (r.thirdParty ? "third" : "same") + " | " + [r.attempts, r.responses, r.scripts, r.posts, r.after,
       [...r.formats].join(", ") || "—"].join(" | ") + " |");
+  }
+  const documents = destinationNotes(result);
+  if (documents.length) {
+    lines.push("", "### Sources for domain labels", "", documents[0].limit, "");
+    for (const item of documents) {
+      lines.push("- " + item.question + " " + item.answer + " See `" + item.pointers[0] + "`. " + item.next);
+    }
   }
   lines.push("", "## What to check next", "", ...result.actions.map(s => "- " + s), "", "## Method", "", ...result.method, "",
     "## Visit index", "", "IDs are comparable only inside one profile. D marks a discovery document. P identifies a profile and visit.", "");

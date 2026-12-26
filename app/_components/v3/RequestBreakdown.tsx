@@ -1,5 +1,6 @@
 import type { ScanArmV3 } from "@/lib/v3/schema";
 import type { requestBreakdown } from "@/lib/v3/request-breakdown";
+import { DomainSource } from "./DomainSource";
 import styles from "./ReportViewV3.module.css";
 
 export function RequestBreakdown({ arm, counts, openRequest }: {
@@ -20,6 +21,7 @@ export function RequestBreakdown({ arm, counts, openRequest }: {
           {g.scripts > 0 && <> · {g.scripts} for scripts</>}
           {g.unconfirmed > 0 && <> · {g.unconfirmed} with delivery unconfirmed</>}{" "}
           <button type="button" onClick={() => openRequest(g.index)}>View row {g.index + 1}</button>
+          <DomainSource site={domain} />
         </li>;
       })}
     </ol>}
