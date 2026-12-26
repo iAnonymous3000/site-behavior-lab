@@ -54,8 +54,8 @@ is needed. Launch number and start offset within that attempt can be
 unknown. Overlap measures simultaneous capture intervals including setup.
 It cannot establish simultaneous delivery.
 
-After the last scroll step, the scanner now waits two seconds instead of
-1.2. A busy page cannot earn a longer wait than a quiet one. Using an idle
+After the last scroll step, v3.37 waits three seconds. From v3.34 through
+v3.36 it waited two seconds. Earlier visits waited 1.2 seconds. A busy page cannot earn a longer wait than a quiet one. Using an idle
 event to end each side of a comparison at a different time would let the
 traffic under investigation affect the size of its observation window.
 Navigation and later checks can still take different amounts of time.
@@ -230,9 +230,15 @@ identified as failing before connection and reports an aggregate count.
 
 Missing bodies, including some Blob uploads, can sometimes be read back from
 Chromium. The scanner checks a browser-reported length, skips multipart
-recovery and limits follow-up reads to 64 per visit, 64,000 bytes each,
-within the same 12 MiB transient budget. Unresolved payloads keep partial
-coverage. A stalled field read can leave evidence of a send without a
+recovery and limits follow-up reads to 64 per visit within the same
+12 MiB transient budget. The general decode limit remains 64,000 bytes.
+From v3.37, when the scanner has attempted synthetic input, a single
+unambiguous browser send header can also authorize a literal check of
+an omitted, uncompressed text/plain upload through 256 KiB. It must match
+the declared byte length. Only matches to this visit's known test values
+survive the read. Recipient and dispatch checks still apply. Larger reads
+keep typing and analytics coverage partial. The extension does not decode
+encoded values or apply to sockets. Compare like scanner versions only. A stalled field read can leave evidence of a send without a
 confirmed field count.
 
 Before v3.33, HTTP times usually start at browser attachment while socket

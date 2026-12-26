@@ -20,7 +20,7 @@ function retained<T>(file: string, expected: string) {
 
 export function controlledSample() {
   return retained<Awaited<ReturnType<typeof controlledPairs>> & { fixtureSha256: Record<string, string> }>(
-    "controlled-pairs-2026-12-25.json", "8b6c349759070d8d9cee57af6d43646dcce53315430be54be905de1c8b02eaa6"
+    "controlled-pairs-2026-12-26.json", "376103ec664c63bdd6e8ec77b88abf7b7d5f4247d76384e415f08f42ebea63b5"
   );
 }
 

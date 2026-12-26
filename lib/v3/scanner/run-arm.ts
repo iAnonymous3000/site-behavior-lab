@@ -78,7 +78,7 @@ import {
   resolveStorageProbeCoverageV3
 } from "./probe-coverage";
 import { BackgroundWorkerNetworkV3 } from "./background-worker-network";
-import { runScrollPhaseV3 } from "./scroll-phase";
+import { runScrollPhaseV3, SCROLL_DWELL_MS } from "./scroll-phase";
 import { detectTypedTransmissionsV3, runTypingPhaseV3 } from "./typing-phase";
 import { waitForScanOperationV3 } from "./wait-for-operation";
 
@@ -246,7 +246,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let firstPartyReg = partyKey(firstPartyHost).toLowerCase();
   const navTimeoutMs = options.navigationTimeoutMs ?? 20_000;
   const passiveDwellMs = options.passiveDwellMs ?? 2_200;
-  const scrollDwellMs = options.scrollDwellMs ?? 2_000;
+  const scrollDwellMs = options.scrollDwellMs ?? SCROLL_DWELL_MS;
   const inputDwellMs = options.inputDwellMs ?? 1_200;
   const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;
 
@@ -346,6 +346,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       adblockEngine: options.adblockEngine,
       startedAtEpochMs: startedAt,
       startedAtTick: startTick,
+      activeCanaries: sentinelsUsed,
       maxRequests: options.maxRequests
     });
 

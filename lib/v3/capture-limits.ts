@@ -1,5 +1,7 @@
 /** CDP request-body limit and maximum retained POST or outgoing WebSocket payload. */
 export const MAX_TRANSIENT_BODY_CHARS = 64_000;
+/** Only for exact, literal synthetic input in a size-confirmed text upload. */
+export const MAX_ACTIVE_TEXT_BYTES = 256 * 1024;
 
 // Untrusted browser data. Never persist a prefix of an oversized identifier.
 export const MAX_CAPTURE_URL_CHARS = 262_144;

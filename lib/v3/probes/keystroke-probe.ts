@@ -16,7 +16,7 @@ import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "n
 import { partyKey } from "../../domain-utils";
 import { multipartBoundary, parseMultipartFormData } from "../../multipart-form-data";
 import { parseStrictJson } from "../../strict-json";
-import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
+import { MAX_ACTIVE_TEXT_BYTES, MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
 import type { InputDiscoveryLimitV3, KeystrokeLeakV3, KeystrokeMatchV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
@@ -38,6 +38,8 @@ export type KeystrokePayloadCandidateV3 = {
   /** Chromium announced a request or socket without confirming dispatch. */
   dispatchUnconfirmed?: boolean;
   incompleteBody?: boolean;
+  /** Known generated literals only. Never a slice of the request. */
+  largeTextMatches?: readonly string[];
   contentType?: string | null;
   contentEncoding?: string | null;
   resourceType?: string;
@@ -359,6 +361,32 @@ function literalMatches(raw: string, lower: string, encodings: readonly Sentinel
   }).map(e => e.encoding);
 }
 
+export function plainTextUploadV3(type?: string | null, encoding?: string | null): boolean {
+  return /^text\/plain(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(type?.trim() ?? "") &&
+    (!encoding || encoding.trim().toLowerCase() === "identity");
+}
+
+// CDP can omit an entire body once it crosses maxPostDataSize. Match only
+// the visit's generated literals and keep references to those known values.
+// Do not retain any characters from the page or expand the decoder budget.
+export function largeTextMatchesV3(text: string, canaries: readonly string[]): string[] {
+  if (!canaries.length || text.length > MAX_ACTIVE_TEXT_BYTES || Buffer.byteLength(text) > MAX_ACTIVE_TEXT_BYTES) return [];
+  const known = new Map<string, string>();
+  for (const canary of canaries) {
+    if (!/^sblcanary[0-9a-f]{16}$/.test(canary)) continue;
+    known.set(canary, canary);
+    const email = canary + "@example.invalid";
+    known.set(email, email);
+  }
+  const found = new Set<string>();
+  for (const match of text.matchAll(/sblcanary[0-9a-f]{16}(?:@example\.invalid)?/gi)) {
+    const value = known.get(match[0].toLowerCase());
+    if (value) found.add(value);
+    if (found.size === known.size) break;
+  }
+  return [...found];
+}
+
 export function detectKeystrokeLeaksV3(
   encodings: readonly SentinelEncodingV3[],
   candidates: readonly KeystrokePayloadCandidateV3[],
@@ -529,6 +557,28 @@ export function detectFrameKeystrokeLeaksV3(
         for (const encoding of labels) {
           if (!matches.some(m => m.transport === transport && m.encoding === encoding)) {
             matches.push({ transport, encoding });
+          }
+        }
+      }
+    }
+    // The offline detector can receive the complete string directly. In a
+    // browser, CDP has already discarded it after matching the same literals.
+    if (candidate.phase === "active-input" && !candidate.isWebSocketFrame && !candidate.isWebSocketHandshake &&
+        plainTextUploadV3(candidate.contentType ?? "text/plain", candidate.contentEncoding)) {
+      let literals = candidate.largeTextMatches;
+      if (!literals && typeof candidate.body === "string" && candidate.body.length > MAX_INSPECTED_CHARS) {
+        literals = largeTextMatchesV3(candidate.body, eligible.flatMap(({ encodings }) =>
+          encodings.filter(e => e.encoding === "plain").map(e => e.value)));
+      }
+      if (literals) {
+        incomplete = true;
+        const transport = candidate.resourceType === "ping" ? "beacon" : "http-body";
+        for (const { encodings } of eligible) {
+          for (const { value, encoding } of encodings) {
+            if ((encoding === "plain" || encoding === "plain-email") && literals.includes(value) &&
+                !matches.some(m => m.transport === transport && m.encoding === encoding)) {
+              matches.push({ transport, encoding });
+            }
           }
         }
       }

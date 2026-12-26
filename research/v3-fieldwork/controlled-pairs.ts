@@ -75,7 +75,7 @@ async function aliases(row: NetworkRequestV3) {
  * The final timer deliberately outlasts both nominal windows. A busy host
  * may run timers late. Publish actual arrivals instead of requiring a win. */
 async function scrollWindows() {
-  const timersMs = [300, 1000, 1800, 2700];
+  const timersMs = [300, 1000, 1800, 2700, 4500];
   const passiveDwellMs = 720;
   const page = (prefix: string, port: number) => `<div style="height:6000px">
     This local test sends requests after reaching the bottom of the page.</div>
@@ -89,9 +89,9 @@ async function scrollWindows() {
       window.addEventListener("scroll", endOfPage);
     </script>`;
   const pairs = [];
-  for (const waitMs of [1200, 2000, 2000, 1200, 2000, 1200, 1200, 2000]) {
+  for (const waitMs of [2000, 3000, 3000, 2000, 3000, 2000, 2000, 3000]) {
     const [run] = await visitSeries({ comparisons: ["gpc"], scrollCheck: true }, page,
-      { passiveDwellMs, scrollDwellMs: waitMs === 1200 ? waitMs : undefined });
+      { passiveDwellMs, scrollDwellMs: waitMs === 2000 ? waitMs : undefined });
     const visits = run.arms.map((arm, i) => {
       const scroll = arm.phases.find(p => p.name === "scroll-interaction");
       assert.ok(scroll && scroll.status === "completed");

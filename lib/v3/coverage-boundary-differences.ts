@@ -60,12 +60,14 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "below-fold-and-lazy-loaded",
     note:
-      "After loading the page and handling any consent choice, a v3 visit normally requests scrolls to 35%, 70%, and 100% of the initial document height, pausing 200 milliseconds at each step, and then waits two seconds from sbl-v3.34.0 (previously 1.2). The scroll phase groups requests by when they began. From sbl-v3.6.0, Chromium must confirm that a long page moved down to at least its original bottom or that a short page still fit. An incomplete scroll rules out a comparison. The scanner does not follow new content below the original target. A completed scroll cannot show that every section was visible or that all delayed content loaded. The visit does not hover. It can click consent controls and focus and type in form fields. Check the report conditions to see whether scrolling was requested and the phase list to see whether it completed.",
+      "After loading the page and handling any consent choice, a v3 visit normally requests scrolls to 35%, 70%, and 100% of the initial document height, pausing 200 milliseconds at each step, and then waits three seconds from sbl-v3.37.0 (two from sbl-v3.34.0, previously 1.2). The scroll phase groups requests by when they began. From sbl-v3.6.0, Chromium must confirm that a long page moved down to at least its original bottom or that a short page still fit. An incomplete scroll rules out a comparison. The scanner does not follow new content below the original target. A completed scroll cannot show that every section was visible or that all delayed content loaded. The visit does not hover. It can click consent controls and focus and type in form fields. Check the report conditions to see whether scrolling was requested and the phase list to see whether it completed.",
     evidence: [
       { file: SCROLL_PHASE, text: "const steps = [0.35, 0.7, 1.0];" },
       { file: SCROLL_PHASE, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
       { file: SCROLL_PHASE, text: "await sleep(200, signal);" },
-      { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 2_000;" },
+      { file: SCROLL_PHASE, text: "export const SCROLL_DWELL_MS = 3_000;" },
+      { file: SCROLL_PHASE, text: "await sleep(Math.min(dwellMs, SCROLL_DWELL_MS), signal);" },
+      { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? SCROLL_DWELL_MS;" },
       { file: CDP_SESSION, text: 'cdp.send("Page.getLayoutMetrics")' },
       { file: SCROLL_PHASE, text: 'reason: "scroll-depth-unverified"' },
       { file: RUN_ARM, text: 'runScrollPhaseV3(startPhase("scroll-interaction"),' },

@@ -165,6 +165,7 @@ function typingCases(): Observation[] {
   // Keep known sends beyond a capture bound visible as misses, distinct
   // from unscored cases where the fixture does not supply the payload.
   send("late-body", "present", { url: receiver, body: "x".repeat(130_000) + typed }, "limited");
+  send("beyond-large-text", "present", { url: receiver, contentType: "text/plain", body: "x".repeat(262_144) + typed }, "limited");
   send("missing-body", "unknown", { url: receiver, body: null, incompleteBody: true }, "limited");
   return results;
 }

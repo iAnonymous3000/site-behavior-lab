@@ -268,8 +268,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Scroll.</strong> Unless this step is off, the scanner requests scrolls to 35%, 70%, and 100%
-            of the initial document height, pausing 200 milliseconds at each step, and then waits two seconds.
-            Before <code>sbl-v3.34.0</code> that wait was 1.2 seconds. The same wait applies to both
+            of the initial document height, pausing 200 milliseconds at each step, and then waits three seconds.
+            The wait was two seconds from <code>sbl-v3.34.0</code> through <code>sbl-v3.36.0</code>
+            and 1.2 seconds before that. The same wait applies to both
             conditions so extra requests cannot extend one side of a comparison. A visit can end
             while new requests are still starting.
             The targets stay fixed if the page grows. From <code>sbl-v3.6.0</code>, the original document must
@@ -542,6 +543,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing
             WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
+            From <code>sbl-v3.37.0</code>, the scanner also checks for the literal test value in
+            plain text uploads up to 256 KiB when Chromium leaves out a body during typing and
+            confirms its type and size. The scanner discards the text. Other encodings can still
+            escape detection, so the report marks inspection as partial.
             From <code>sbl-v3.33.0</code>, the typing test allows 16,384 individual field checks
             across eligible messages. It can skip groups with no possible match. A field left
             unchecked at the limit makes coverage partial. Confirmed matches remain visible.

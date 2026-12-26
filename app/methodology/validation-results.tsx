@@ -49,7 +49,7 @@ function DetectorChecks() {
     (!row.expectedLabel || (row.labels.length === 1 && row.labels[0] === row.expectedLabel))
   ).length;
   const missedTyping = limits.some(row =>
-    row.id === "late-body" && row.expected === "present" && row.observed === "absent" && row.incompleteInspection
+    row.detector === "typing" && row.expected === "present" && row.observed === "absent" && row.incompleteInspection
   );
   const unscored = limits.filter(row => row.expected === "unknown" || row.observed === "unknown").length;
   return (
@@ -67,6 +67,8 @@ function DetectorChecks() {
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}
+        {limits.some(row => row.id === "late-body" && row.observed === "present") &&
+          <>The detector found a literal value after 130,000 characters. </>}
         {missedTyping && <>The typing detector missed a value beyond its inspection limit. </>}
         {unscored > 0 && <>We could not score {unscored} cases because we lacked a known answer or a usable prediction. </>}
         An incomplete read cannot establish that a site sent nothing.
@@ -85,13 +87,13 @@ function ControlledChecks() {
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
   const counted = visits.reduce((n, v) => n + v.counted, 0);
-  const windows = [1200, 2000].map(wait => {
+  const windows = [...new Set(sample.scrollWindows.pairs.map(p => p.waitMs))].map(wait => {
     const visits = sample.scrollWindows.pairs.filter(p => p.waitMs === wait).flatMap(p => p.visits);
-    return { wait, visits: visits.length, received: visits.filter(v => v.receivedTimersMs.includes(1800)).length };
+    return { wait, visits: visits.length, received: visits.filter(v => v.receivedTimersMs.includes(2700)).length };
   });
   return <>
     <h3>Did the receiver see the same requests?</h3>
-    <p>On December 25, 2026 we ran four pairs of visits in Chromium {sample.engineVersions.chromium}
+    <p>On December 26, 2026 we ran four pairs of visits in Chromium {sample.engineVersions.chromium}
       {" "}with <code>{sample.scannerVersion}</code>. Our local server recorded <strong>{received} requests</strong>.
       The scanner counted {counted}. Each visit used a fresh browser context. Four separate notice reads are outside those totals.</p>
     <p>We designed the page to change. The differences with GPC on, in order,
@@ -104,11 +106,11 @@ function ControlledChecks() {
       <p>One server counted the synthetic requests independently of the scanner. We supplied the page,
         control labels and notice text. Repeated fixtures cannot establish accuracy on other websites.</p>
       <h4>Does the wait after scrolling matter?</h4>
-      <p>In a separate experiment, a local page scheduled a request 1.8 seconds after it reached
+      <p>In a separate experiment, a local page scheduled a request 2.7 seconds after it reached
         the bottom. The receiver and scanner agreed on which requests occurred.</p>
       <ul>{windows.map(w => <li key={w.wait}>After a {w.wait / 1000}-second wait · {w.received} of {w.visits} visits
         included the request.</li>)}</ul>
-      <p>Neither wait captured the request scheduled for 2.7 seconds. A complete log can still
+      <p>Neither wait captured the request scheduled for 4.5 seconds. A complete log can still
         miss what a person who stayed longer would see.</p>
       <p>Reproduce with <code>npm run test:v3:fieldwork -- --controlled-pairs</code>.
         Launch order and elapsed times can vary.</p>

@@ -5,10 +5,10 @@ import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../..
 import { partyKey } from "../../domain-utils";
 import { unansweredPlainHttpV3 } from "../typing-evidence";
 import { minimalDocumentIssueV3 } from "../page-subject";
-import { MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3 } from "../capture-limits";
+import { MAX_ACTIVE_TEXT_BYTES, MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3 } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import type { BeaconInputV3 } from "../probes/beacons";
-import type { KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
+import { largeTextMatchesV3, plainTextUploadV3, type KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
 import type {
   AllowlistedRequestHeadersV3,
   AllowlistedResponseHeadersV3,
@@ -163,12 +163,14 @@ type MutableRequest = {
   priorExtraInfoPairs: number;
   bodyBytes?: number;
   bodyReadStarted?: boolean;
+  wirePlainText?: boolean;
+  largeTextMatches?: string[];
 };
 
 type CookieDecision = { names: string[]; blocked: number };
 type EarlyExtraInfo = Pick<MutableRequest,
   "requestExtraInfoCount" | "responseExtraInfoCount" | "extraResponseStatus" | "requestHeaders" | "responseHeaders"
-> & { cookies?: CookieDecision; bodyBytes?: number };
+> & { cookies?: CookieDecision; bodyBytes?: number; wirePlainText?: boolean };
 
 function httpOrigin(value: unknown): string | null {
   if (typeof value !== "string" || !URL.canParse(value)) return null;
@@ -219,6 +221,8 @@ export type CdpNetworkOptionsV3 = {
   adblockEngine: AdblockEngineArg;
   startedAtEpochMs: number;
   startedAtTick?: number;
+  /** Populated immediately before a synthetic typing attempt. */
+  activeCanaries?: readonly string[];
   /** Optional override for the per-arm request cap (defaults to MAX_V3_REQUESTS). */
   maxRequests?: number;
 };
@@ -226,6 +230,7 @@ export type CdpNetworkOptionsV3 = {
 /** One ordered request log for page and worker events, including transient payloads. */
 export class CdpNetworkV3 {
   private firstPartyReg: string;
+  private readonly activeCanaries: readonly string[];
   private readonly shieldsMode: ShieldsModeV3;
   private readonly adblockEngine: AdblockEngineArg;
   private readonly startedAtEpochMs: number;
@@ -277,6 +282,7 @@ export class CdpNetworkV3 {
     private readonly signal: AbortSignal
   ) {
     this.firstPartyReg = partyKey(options.firstPartyHost.toLowerCase()).toLowerCase();
+    this.activeCanaries = options.activeCanaries ?? [];
     this.shieldsMode = options.shieldsMode;
     this.adblockEngine = options.adblockEngine;
     this.startedAtEpochMs = options.startedAtEpochMs;
@@ -582,11 +588,14 @@ export class CdpNetworkV3 {
     const entry = this.requestsByCdpId.get(id);
     const bytes = entry?.bodyBytes;
     if (!entry || !entry.incompleteBody || entry.rawPostData !== null || !bytes ||
-        bytes > MAX_TRANSIENT_BODY_CHARS || entry.bodyReadStarted || entry.requestExtraInfoCount !== 1 ||
+        bytes > MAX_ACTIVE_TEXT_BYTES || entry.bodyReadStarted || entry.requestExtraInfoCount !== 1 ||
         entry.redirectChain.length || entry.priorExtraInfoPairs || entry.lastRedirectedHop ||
         entry.blockedByRoute || entry.fromServiceWorker || entry.preconnectionFailed ||
         /^multipart\//i.test(entry.rawContentType ?? "") || this.signal.aborted ||
         this.bodyReads >= 64 || this.retainedPostDataBytes + this.pendingPostDataBytes + bytes > MAX_TOTAL_POST_DATA_BYTES) return;
+    const large = bytes > MAX_TRANSIENT_BODY_CHARS;
+    if (large && (entry.phase !== "active-input" || !this.activeCanaries.length || !entry.wirePlainText ||
+        !plainTextUploadV3(entry.rawContentType ?? "text/plain", entry.rawContentEncoding))) return;
     this.bodyReads++;
     entry.bodyReadStarted = true;
     this.pendingPostDataBytes += bytes;
@@ -596,6 +605,13 @@ export class CdpNetworkV3 {
       if (this.signal.aborted || this.requestsByCdpId.get(id) !== entry || entry.rawUrl !== url ||
           entry.redirectChain.length || entry.requestExtraInfoCount !== 1 || entry.lastRedirectedHop ||
           typeof postData !== "string" || postData.length > bytes || Buffer.byteLength(postData) !== bytes) return;
+      if (large) {
+        // Charge the whole read even though we only keep known synthetic
+        // matches. Leave full decoding, including beacon coverage, partial.
+        this.retainedPostDataBytes += bytes;
+        entry.largeTextMatches = largeTextMatchesV3(postData, this.activeCanaries);
+        return;
+      }
       entry.rawPostData = this.retainPostData(postData);
       entry.incompleteBody = entry.rawPostData === null;
     }, () => { this.pendingPostDataBytes -= bytes; });
@@ -612,6 +628,7 @@ export class CdpNetworkV3 {
     // A missing redirected body cannot establish that this new recipient
     // saw any of the bytes retained for the previous hop.
     const body = this.captureBody(req);
+    entry.largeTextMatches = undefined;
     entry.rawPostData = body.rawPostData;
     entry.incompleteBody = body.incompleteBody;
     entry.rawContentType = headers["content-type"] ?? (body.rawPostData !== null ? entry.rawContentType : null);
@@ -845,6 +862,7 @@ export class CdpNetworkV3 {
       fromServiceWorker: false,
       clientOrigin: workerType ? null : this.clientOrigin(params),
       bodyBytes: early?.bodyBytes,
+      wirePlainText: early?.wirePlainText,
       requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
       responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
       extraResponseStatus: early?.extraResponseStatus,
@@ -881,6 +899,7 @@ export class CdpNetworkV3 {
     const entry = this.countExtraInfo(String(params.requestId ?? ""), "requestExtraInfoCount");
     if (!entry) return;
     const headers = normalizeHeaderMap(params.headers);
+    entry.wirePlainText = plainTextUploadV3(headers["content-type"], headers["content-encoding"]);
     if (/^[1-9]\d{0,5}$/.test(headers["content-length"])) entry.bodyBytes = Number(headers["content-length"]);
     if (!("id" in entry)) {
       entry.requestHeaders = extractAllowlistedRequestHeaders(headers);
@@ -1344,6 +1363,8 @@ export class CdpNetworkV3 {
         thirdParty: entry.thirdParty,
         url: entry.rawUrl,
         body: entry.rawPostData,
+        ...(entry.largeTextMatches && entry.requestExtraInfoCount === 1 && !entry.redirectChain.length &&
+          !entry.fromServiceWorker ? { largeTextMatches: entry.largeTextMatches } : {}),
         dispatchUnconfirmed: !hasDispatchEvidence(entry) || unansweredPlainHttpV3(entry.rawUrl, statusAtSnapshot(entry)),
         incompleteBody: entry.incompleteBody,
         contentType: entry.rawContentType,

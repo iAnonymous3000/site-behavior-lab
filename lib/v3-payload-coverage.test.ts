@@ -5,6 +5,7 @@ import http from "node:http";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
+import { MAX_ACTIVE_TEXT_BYTES } from "./v3/capture-limits";
 import { partyKey } from "./domain-utils";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
@@ -26,10 +27,10 @@ const encodings = buildSentinelEncodingsV3(canary);
 const target = "https://tracker.example/g/collect?v=2&en=page_view";
 const firstParty = "https://shop.example/v1/t";
 
-function capture(maxRequests?: number) {
+function capture(maxRequests?: number, activeCanaries?: string[]) {
   const collector = new CdpSessionCollectorV3({
     page: {} as Page, context: {} as BrowserContext,
-    firstPartyHost: "shop.example", shieldsMode: "standard", adblockEngine: null, maxRequests, startedAtEpochMs: Date.now()
+    firstPartyHost: "shop.example", shieldsMode: "standard", adblockEngine: null, activeCanaries, maxRequests, startedAtEpochMs: Date.now()
   });
   collector.setPhase("active-input");
   const send = (event: string, params: Record<string, unknown>) =>
@@ -686,7 +687,7 @@ test("delivered typing envelopes at the capture limit and unreadable sends to un
   }
 });
 
-test("Chromium sends a canary beyond CDP capture, so the negative is partial and a separate hit survives", async (t) => {
+test("Chromium sends large plain text. Bounded literal hits survive while decoding remains partial", async (t) => {
   let port: number;
   let oversizedWithCanary = 0;
   const server = http.createServer((req, res) => {
@@ -705,8 +706,11 @@ test("Chromium sends a canary beyond CDP capture, so the negative is partial and
     res.end(`<!doctype html><h1>Contact</h1><input type="email">
       <script>
         function send(value) {
+          const pad = location.pathname === "/beyond" ? 262145 - value.length :
+            location.pathname === "/boundary" ? 262144 - value.length :
+            location.pathname === "/late" ? 130000 : 68000;
           fetch("http://localhost:${port}/g/collect?v=2&tid=G-DEMO&en=page_view",
-            { method: "POST", mode: "no-cors", body: "x".repeat(68000) + value });
+            { method: "POST", mode: "no-cors", body: "x".repeat(pad) + value });
           if (location.pathname === "/mixed") fetch("http://localhost:${port}/small",
             { method: "POST", mode: "no-cors", body: value });
         }
@@ -720,7 +724,8 @@ test("Chromium sends a canary beyond CDP capture, so the negative is partial and
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  for (const path of ["large", "mixed", "passive"]) {
+  for (const path of ["large", "mixed", "passive", "late", "boundary", "beyond"]) {
+    const before = oversizedWithCanary;
     const report = await scanSiteV3(
       { url: `http://127.0.0.1:${port}/${path}`, scrollCheck: false, activeInputProbe: path !== "passive", policyCheck: false },
       { allowLoopbackFixture: true, passiveDwellMs: 400, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
@@ -735,10 +740,13 @@ test("Chromium sends a canary beyond CDP capture, so the negative is partial and
     if (path === "passive") assert.equal(arm.probes.keystrokes.status, "skipped");
     else {
       assert.equal(arm.keystrokes.fieldsTyped, 1);
-      assert.equal(oversizedWithCanary, path === "mixed" ? 2 : 1);
+      assert.equal(oversizedWithCanary - before, 1, path);
       assert.deepEqual(arm.probes.keystrokes, gap);
-      if (path === "mixed") assert.ok(arm.keystrokes.leaks.some((leak) => leak.domain === "localhost" && leak.transport === "http-body"));
-      else assert.deepEqual(arm.keystrokes.leaks, []);
+      assert.equal(arm.keystrokes.leaks.length, path === "beyond" ? 0 : path === "mixed" ? 2 : 1, path);
+      assert.ok(arm.keystrokes.leaks.every(leak => leak.domain === "localhost" &&
+        leak.transport === "http-body" && leak.encoding === "plain-email"));
+      const violations = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
+      assert.equal(violations[0]?.kind, path === "beyond" ? "insufficient-evidence" : "policy-violation", path);
     }
     assert.equal(JSON.stringify(report).includes("sblcanary"), false);
   }
@@ -959,6 +967,48 @@ test("bounded call stacks preserve both ends without attributing an incomplete r
     assert.equal(rootInitiatorDomainV3(row), count > 10 ? UNKNOWN_INITIATOR_KEY_V3 : "s9.example");
     delete init.callStackTruncated;
     assert.equal(rootInitiatorDomainV3(row), UNKNOWN_INITIATOR_KEY_V3);
+  }
+});
+
+test("large text reads require a typed value and a single bounded plain wire body", async () => {
+  for (const scenario of ["match", "other", "early", "passive", "no-canary", "compressed", "file",
+    "absent-type", "unconfirmed", "oversized", "wrong-length", "redirect", "duplicate"]) {
+    const trial = capture(undefined, scenario === "no-canary" ? [] : [canary]);
+    const { collector, post, send } = trial;
+    if (scenario === "passive") collector.setPhase("passive-load");
+    const data = "private-prefix".repeat(10_000) + (scenario === "other" ? canary.slice(0, -1) + "7" : canary);
+    const headers = {
+      "Content-Length": String(scenario === "oversized" ? MAX_ACTIVE_TEXT_BYTES + 1 :
+        scenario === "wrong-length" ? data.length - 1 : data.length),
+      "Content-Type": scenario === "absent-type" ? undefined :
+        scenario === "file" ? "multipart/form-data" : "text/plain;charset=UTF-8",
+      ...(scenario === "compressed" ? { "Content-Encoding": "gzip" } : {})
+    };
+    let reads = 0;
+    const channel = {
+      send: async () => { reads++; return { postData: data }; }, onEvent() {}, onClose() {}, close() {}
+    };
+    const extra = () => collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSentExtraInfo",
+      { requestId: "post", headers }, channel);
+    if (scenario === "early") extra();
+    collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSent", {
+      requestId: "post", request: {
+        url: scenario === "unconfirmed" ? "http://tracker.example/" : target, method: "POST", hasPostData: true
+      }, type: "Fetch", timestamp: 1
+    }, channel);
+    if (scenario !== "early") extra();
+    await new Promise(resolve => setImmediate(resolve));
+    if (scenario === "redirect") post(undefined, "https://second.example/", "post", true);
+    if (scenario === "duplicate") extra();
+    assert.equal(reads, Number(!["passive", "no-canary", "compressed", "file", "absent-type", "oversized"].includes(scenario)), scenario);
+    if (scenario === "unconfirmed") assert.equal(trial.inspect().leaks.length, 0, scenario);
+    if (scenario !== "unconfirmed") send("Network.responseReceived", { requestId: "post", response: { status: 204 } });
+    const { leaks } = trial.inspect();
+    assert.equal(leaks.length, Number(scenario === "match" || scenario === "early"), scenario);
+    assert.ok(collector.buildBeaconInputs().every(entry => !entry.postData && entry.incompleteBody));
+    assert.doesNotMatch(JSON.stringify(collector.buildKeystrokeCandidates()), /private-prefix/);
+    assert.doesNotMatch(JSON.stringify(collector.buildNetworkRequests(firstParty)), /sblcanary|private-prefix/);
+    assert.equal(trial.inspect("https://tracker.example/").leaks.length, 0);
   }
 });
 

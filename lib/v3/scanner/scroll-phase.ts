@@ -3,6 +3,8 @@ import type { ScanPhaseRecordV3, ScrollTimeoutPointV3 } from "../schema";
 import type { CdpSessionCollectorV3 } from "./cdp-session";
 import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 
+export const SCROLL_DWELL_MS = 3_000;
+
 export async function runScrollPhaseV3(
   phase: InteractionPhaseV3,
   enabled: boolean,
@@ -87,7 +89,7 @@ export async function runBoundedScroll(
   // Keep the verdict and its evidence together even if a late browser reply arrives during the dwell.
   const timedOutAt = completed ? undefined : pending;
   // A signal-dependent idle stop would give the busier condition more time.
-  await sleep(Math.min(dwellMs, 2_000), signal);
+  await sleep(Math.min(dwellMs, SCROLL_DWELL_MS), signal);
   signal?.throwIfAborted();
   if (timedOutAt) return { reason: "scroll-timeout", scrollTimeoutAt: timedOutAt };
 

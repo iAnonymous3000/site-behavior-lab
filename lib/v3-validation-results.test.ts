@@ -27,7 +27,12 @@ test("agent validation separates field accuracy from constructed cases and repla
   assert.doesNotMatch(totals.toString(), /https?:|sblcanary|localhost|127\.0\.0\.1|requestId|studySha256|checkpoints/i);
   const control = response.controlledPairs;
   assert.equal(control.chromiumSandboxRequested, true);
-  const retained = readFileSync("research/v3-fieldwork/controlled-pairs-2026-12-25.json");
+  const previous = readFileSync("research/v3-fieldwork/controlled-pairs-2026-12-25.json");
+  assert.equal(createHash("sha256").update(previous).digest("hex"),
+    "8b6c349759070d8d9cee57af6d43646dcce53315430be54be905de1c8b02eaa6");
+  const retained = readFileSync("research/v3-fieldwork/controlled-pairs-2026-12-26.json");
+  assert.equal(control.scannerVersion, "sbl-v3.37.0");
+  assert.deepEqual(control.cases, JSON.parse(previous.toString()).cases);
   assert.equal(control.fileSha256, createHash("sha256").update(retained).digest("hex"));
   assert.ok(!/https?:|sblcanary|localhost|127\.0\.0\.1/i.test(retained.toString()));
   for (const { family, ...measured } of control.detectors) {
@@ -39,14 +44,14 @@ test("agent validation separates field accuracy from constructed cases and repla
   }
   assert.equal(control.detectors.length, 7);
   const windows = control.scrollWindows;
-  assert.deepEqual(windows.timersMs, [300, 1000, 1800, 2700]);
-  assert.deepEqual(windows.pairs.map((p: { waitMs: number }) => p.waitMs), [1200, 2000, 2000, 1200, 2000, 1200, 1200, 2000]);
+  assert.deepEqual(windows.timersMs, [300, 1000, 1800, 2700, 4500]);
+  assert.deepEqual(windows.pairs.map((p: { waitMs: number }) => p.waitMs), [2000, 3000, 3000, 2000, 3000, 2000, 2000, 3000]);
   for (const { waitMs, visits } of windows.pairs) {
     assert.deepEqual(visits.map((v: { gpc: boolean }) => v.gpc), [false, true]);
     for (const v of visits) {
-      assert.deepEqual(v.receivedTimersMs, waitMs === 1200 ? [300, 1000] : [300, 1000, 1800]);
+      assert.deepEqual(v.receivedTimersMs, waitMs === 2000 ? [300, 1000, 1800] : [300, 1000, 1800, 2700]);
       assert.equal(v.counted, v.receivedTimersMs.length);
-      assert.equal(v.countedInLast500Ms, 1);
+      assert.equal(v.countedInLast500Ms, waitMs === 2000 ? 1 : 0);
       assert.ok(v.windowFromScrollStartMs >= waitMs);
     }
   }
@@ -115,6 +120,11 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes(`Controlled tests · <code>${SCANNER_V3_VERSION}</code>`));
   assert.ok(html.includes(`Published examples · <code>${sample.scannerVersion}</code>`));
   assert.ok(html.includes(`${controls.length} of ${controls.length} examples`));
+  assert.ok(html.includes("After a 2-second wait · 0 of 8 visits"));
+  assert.ok(html.includes("After a 3-second wait · 8 of 8 visits"));
+  assert.ok(html.includes("4.5 seconds"));
+  assert.ok(html.includes("found a literal value after 130,000 characters"));
+  assert.ok(html.includes("missed a value beyond its inspection limit"));
   assert.equal(html.split("<dt>").length - 1, sample.coverage.length);
   for (const row of sample.coverage) assert.ok(html.includes(`${row.coveredBaselines} of ${sample.baselines}</dd>`));
   assert.equal(html.includes("No site in this sample"), sample.candidateTriplets === 0);

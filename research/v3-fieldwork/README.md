@@ -113,7 +113,26 @@ another investigator can reproduce it independently. See the
 
 ### Does the wait after scrolling matter?
 
-The same command runs a separate experiment on one build. A long page
+On [December 26](controlled-pairs-2026-12-26.json), the same command ran
+the 46 controls on v3.37. The labels and outcomes were unchanged and all
+52 requests agreed with the receiver. A second panel on the same build
+compared a two-second wait with the new three-second default. For both
+GPC settings the page scheduled five requests after reaching the bottom.
+Both waits captured the first three at 300, 1,000 and 1,800 ms on every visit.
+
+| Wait | Visits | Median time from first scroll to capture | 2,700 ms request | 4,500 ms request |
+| --- | ---: | ---: | ---: | ---: |
+| 2,000 ms | 8 | 2,627 ms | 0 of 8 | 0 of 8 |
+| 3,000 ms | 8 | 3,630 ms | 8 of 8 | 0 of 8 |
+
+The extra second applies equally to both sides. It costs time on every
+visit with scrolling. No new visits were added. The last half second was
+quiet in all eight longer windows, even with a pending timer. A quiet end
+cannot establish that a page has finished sending requests.
+
+#### December 25 comparison
+
+In the [earlier experiment](controlled-pairs-2026-12-25.json), a long page
 sets timers at 300, 1,000, 1,800 and 2,700 ms once it reaches the bottom.
 With GPC off and on we compared the previous 1,200 ms wait to the new
 2,000 ms default. Four pairs per wait ran in an ABBA then BAAB sequence.

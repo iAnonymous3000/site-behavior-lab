@@ -18,8 +18,8 @@ test("the complete reference and prediction table counts each observation exactl
 
 test("the current detectors recognize the labeled requests and reject their near misses", () => {
   const report = evaluateV3Detectors();
-  assert.equal(new Set(report.cases.map((row) => row.id)).size, 149);
-  assert.equal(report.cases.length, 149);
+  assert.equal(new Set(report.cases.map((row) => row.id)).size, 150);
+  assert.equal(report.cases.length, 150);
   assert.deepEqual(report.cases.find(row => row.id === "websocket-binary-gzip-sent")?.labels, ["websocket:plain-email"]);
   assert.deepEqual(report.cases.find(row => row.id === "google-viewthrough")?.labels, ["google-ads"]);
   assert.equal(report.cases.find(row => row.id === "websocket-binary-gzip-other")?.incompleteInspection, false);
@@ -58,13 +58,17 @@ test("digest formats, Meta events and populated contact categories have distinct
 test("missing captures, incomplete decoding and bounded inspection remain distinct from observed negatives", () => {
   const rows = evaluateV3Detectors().cases.filter((row) => row.group === "limited");
   assert.deepEqual(rows.map((row) => [row.id, row.expected]), [
-    ["late-body", "present"], ["missing-body", "unknown"],
+    ["late-body", "present"], ["beyond-large-text", "present"], ["missing-body", "unknown"],
     ["over-limit", "present"], ["truncated-json", "unknown"]
   ]);
   assert.equal(rows.find((row) => row.id === "over-limit")?.observed, "unknown");
   assert.equal(rows.find((row) => row.id === "missing-body")?.incompleteInspection, true);
   const late = rows.find((row) => row.id === "late-body");
-  if (late?.observed !== "present") assert.equal(late?.incompleteInspection, true);
+  assert.equal(late?.observed, "present");
+  assert.deepEqual(late?.labels, ["http-body:plain"]);
+  assert.equal(late?.incompleteInspection, true);
+  const beyond = rows.find(row => row.id === "beyond-large-text");
+  if (beyond?.observed !== "present") assert.equal(beyond?.incompleteInspection, true);
   assert.equal(countDetectorCases(rows).unknownReference, 2);
   // The known canary beyond the inspection bound is retained in the output.
   // Never require that a future implementation continue missing it.

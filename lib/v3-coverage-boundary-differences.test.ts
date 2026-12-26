@@ -243,15 +243,15 @@ const METHODOLOGY_FACTS: {
     },
     { statement: /\b35%, 70%, and 100%/, file: SCROLL_PHASE_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
     {
-      statement: /\bpausing 200 milliseconds at each step, and then waits two seconds\b/,
+      statement: /\bpausing 200 milliseconds at each step, and then waits three seconds\b/,
       file: SCROLL_PHASE_FILE,
       text: "await sleep(200, signal);",
       label: "scroll pause"
     },
     {
-      statement: /\bpausing 200 milliseconds at each step, and then waits two seconds\b/,
+      statement: /\bpausing 200 milliseconds at each step, and then waits three seconds\b/,
       file: RUN_ARM_FILE,
-      text: "const scrollDwellMs = options.scrollDwellMs ?? 2_000;",
+      text: "const scrollDwellMs = options.scrollDwellMs ?? SCROLL_DWELL_MS;",
       label: "wait after the scroll"
     },
     {
@@ -395,6 +395,12 @@ const METHODOLOGY_FACTS: {
       file: CDP_SESSION_FILE,
       text: 'cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),',
       label: "request body limit as the browser applies it"
+    },
+    {
+      statement: /\bplain text uploads up to 256 KiB\b/,
+      file: CAPTURE_LIMITS_FILE,
+      text: "export const MAX_ACTIVE_TEXT_BYTES = 256 * 1024;",
+      label: "large literal-only text checks"
     },
     {
       statement: /\bdecompressed up to 1 MiB\b/,
