@@ -24,12 +24,18 @@ const env = { CLOUDFLARE_ACCOUNT_ID: "1".repeat(32), CLOUDFLARE_ZONE_ID: "2".rep
 const account = "/accounts/" + env.CLOUDFLARE_ACCOUNT_ID, zone = "/zones/" + env.CLOUDFLARE_ZONE_ID;
 const worker = account + "/workers/scripts/" + history.worker;
 const r2 = account + "/r2/buckets/" + history.bucket;
+const application = history.worker + "-scannercontainer";
+const containers = account + "/containers/applications?name=" + application + "&per_page=5";
+const imageDigest = "a".repeat(64);
+const image = "registry.cloudflare.com/" + env.CLOUDFLARE_ACCOUNT_ID + "/" + history.worker + "@sha256:" + imageDigest;
 const policy = zone + "/rulesets/phases/http_ratelimit/entrypoint";
 const bind = (key: string, text: string) => ({ name: "SITE_BEHAVIOR_LAB_" + key, type: "plain_text", text });
 
 function responses() {
   return {
     [zone]: { name: "sitebehavior.org", status: "active", account: { id: env.CLOUDFLARE_ACCOUNT_ID } },
+    [containers]: [{ name: application, configuration: { image, environment_variables: ["private-binding"],
+      observability: { logs: { enabled: false } } } }],
     [worker + "/settings"]: {
       bindings: [bind("WORKER_BUILD_COMMIT", commit), bind("R2_BUCKET", history.bucket), bind("R2_PREFIX", "reports/"),
         bind("UNRELATED", "private-binding")],
@@ -81,11 +87,40 @@ test("production readback uses fixed GETs and exposes no unrelated configuration
   assert.equal(result.revision, commit);
   assert.equal(result.diagnostics.queryRedaction, true);
   assert.equal(history.diagnostics.queryRedaction, false);
-  assert.throws(() => checkScannerSettings(history, history.revision), /diagnostics/);
+  assert.throws(() => checkScannerSettings(history, history.revision), /container image/);
+  assert.equal(result.diagnostics.containerLogs, false);
+  assert.equal(result.containerImageSha256, imageDigest);
   assert.throws(() => checkScannerSettings(result, history.revision));
   assert.throws(() => checkScannerSettings({ ...result, additional: false }, commit));
   assert.throws(() => checkScannerSettings({ ...result, completedAt: "2026-01-01T00:00:00.000Z", startedAt: "2026-02-01T00:00:00.000Z" }, commit));
   assert.throws(() => checkScannerSettings({ ...result, completedAt: "2026-02-02T00:00:00.000Z", startedAt: "2026-02-01T00:00:00.000Z" }, commit));
+});
+
+test("provider verification requires explicit and consistent container logging and a pinned image", async () => {
+  type Logging = { logs: { enabled: boolean } };
+  type App = { name: string; observability?: Logging; configuration: { image: string; observability?: Logging } };
+  const change = (mutate: (app: App, call: number) => void) => {
+    let reads = 0;
+    return collect((path, raw) => {
+      if (path !== containers) return raw;
+      const data = JSON.parse(raw);
+      mutate(data.result[0], ++reads);
+      return JSON.stringify(data);
+    });
+  };
+  const current = await change(app => {
+    app.observability = app.configuration.observability;
+    delete app.configuration.observability;
+  });
+  assert.equal(current.diagnostics.containerLogs, false);
+  await assert.rejects(change(app => { app.configuration.observability!.logs.enabled = true; }));
+  await assert.rejects(change(app => { app.observability = { logs: { enabled: true } }; }));
+  await assert.rejects(change(app => { delete app.configuration.observability; }));
+  await assert.rejects(change(app => { app.name += "-staging"; }));
+  await assert.rejects(change(app => { app.configuration.image = "another@sha256:" + imageDigest; }));
+  await assert.rejects(change((app, n) => {
+    if (n === 2) app.configuration.image = image.replace(imageDigest, "d".repeat(64));
+  }));
 });
 
 test("a missing route, ambiguous response, different retention rule or changed deployment prevents publication", async () => {
@@ -100,6 +135,7 @@ test("a missing route, ambiguous response, different retention rule or changed d
     ['"domains":[]', '"domains":[{}]'], ['"v3/pdfs/"', '"v3/retention/"'], ['"v3/reports/"', '"v3/corpus/"'],
     ['"v3/pdfs/"', '"v3/reports/"'], ["691200", "604800"], ["691200", "691201"],
     ['"type":"Age"', '"type":"Date"'], ['"success":true', '"success":false,"success":true'],
+    ['"success":true', '"success":true,"result_info":{"next_page_token":"more"}'],
     ['"success":true', '"success":true,"result_info":{"total_pages":2}'], [history.bucket, "another-bucket"]
   ]) {
     await assert.rejects(() => collect((_, body) => body.replace(from, to)), from);

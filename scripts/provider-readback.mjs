@@ -8,7 +8,7 @@ import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "./http-r
 import { FULL_GIT_SHA_PATTERN, isCanonicalInstant, readBoundedNoFollowUtf8 } from "./operator-evidence-common.mjs";
 
 const expected = {
-  schema: "sbl-provider-readback/1",
+  schema: "sbl-provider-readback/2",
   host: "scan.sitebehavior.org",
   worker: "site-behavior-lab-scanner",
   bucket: "site-behavior-lab-reports",
@@ -16,7 +16,7 @@ const expected = {
   storage: { publicDev: false, customDomains: 0,
     deleteAfterSeconds: [["reports/", 691200], ["v2-shadow/", 86400], ["v3/pdfs/", 691200], ["v3/reports/", 691200]] },
   diagnostics: { applicationLogs: true, persistence: true, invocationLogs: false, queryRedaction: true,
-    traces: false, logpush: false, tailConsumers: 0 },
+    traces: false, logpush: false, tailConsumers: 0, containerLogs: false },
   rate: {
     expression: '(http.host eq "scan.sitebehavior.org" and ((http.request.method eq "POST" and ' +
       '(http.request.uri.path eq "/api/scan" or url_decode(http.request.uri.path) in ' +
@@ -28,7 +28,10 @@ const expected = {
 };
 
 export function checkScannerSettings(observation, commit) {
-  const { startedAt, completedAt, revision, ruleVersion, ...settings } = observation;
+  const { startedAt, completedAt, revision, ruleVersion, containerImageSha256, ...settings } = observation;
+  if (typeof containerImageSha256 !== "string" || !/^[a-f0-9]{64}$/.test(containerImageSha256)) {
+    throw new Error("Missing container image digest");
+  }
   if (typeof commit !== "string" || !FULL_GIT_SHA_PATTERN.test(commit) || revision !== commit ||
       !isCanonicalInstant(startedAt) || !isCanonicalInstant(completedAt) ||
       Date.parse(completedAt) < Date.parse(startedAt) ||
@@ -69,6 +72,26 @@ export async function readScannerSettings(get, account, zone) {
   const revision = binding(settings, "WORKER_BUILD_COMMIT");
   if (binding(settings, "R2_BUCKET") !== bucket || binding(settings, "R2_PREFIX") !== "reports/" ||
       !/^[a-f0-9]{40}$/.test(revision)) throw new Error("Unexpected scanner bindings");
+  // Older applications can have the log setting under configuration.
+  // Do not infer disabled logging from a missing or contradictory readback.
+  const container = async () => {
+    const application = name + "-scannercontainer";
+    const apps = await get(a + "/containers/applications?name=" + application + "&per_page=5");
+    if (!Array.isArray(apps) || apps.length !== 1 || apps[0].name !== application) {
+      throw new Error("Unrecognized container application");
+    }
+    const app = apps[0];
+    const flags = [app.observability, app.configuration?.observability]
+      .filter(x => x != null).map(x => x.logs?.enabled);
+    const image = app.configuration?.image;
+    const prefix = "registry.cloudflare.com/" + account + "/" + name + "@sha256:";
+    if (typeof flags[0] !== "boolean" || flags.some(flag => flag !== flags[0]) ||
+        typeof image !== "string" || !image.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(image.slice(prefix.length))) {
+      throw new Error("Unrecognized container settings");
+    }
+    return { containerImageSha256: image.slice(prefix.length), containerLogs: flags[0] };
+  };
+  const { containerImageSha256, containerLogs } = await container();
   const domains = await get(a + "/workers/domains?service=" + name);
   const routes = await get(z + "/workers/routes");
   const subdomain = await get(w + "/subdomain");
@@ -100,21 +123,23 @@ export async function readScannerSettings(get, account, zone) {
   if (rates.phase !== "http_ratelimit" || rules.length !== 1) throw new Error("Review the zone rate policy");
   const rule = rules[0], policy = rule.ratelimit;
   const obs = settings.observability;
-  if (obs.enabled !== true || (obs.logs.destinations !== undefined &&
+  const after = await container();
+  if (containerImageSha256 !== after.containerImageSha256 || containerLogs !== after.containerLogs ||
+      obs.enabled !== true || (obs.logs.destinations !== undefined &&
       (!Array.isArray(obs.logs.destinations) || obs.logs.destinations.length !== 0)) ||
       !Array.isArray(settings.tail_consumers) || !Array.isArray(policy.characteristics) ||
       binding(await get(w + "/settings"), "WORKER_BUILD_COMMIT") !== revision) {
     throw new Error("Incomplete response or changing deployment");
   }
   return {
-    schema: "sbl-provider-readback/1", startedAt, completedAt: new Date().toISOString(),
-    revision, host, worker: name, bucket,
+    schema: "sbl-provider-readback/2", startedAt, completedAt: new Date().toISOString(),
+    revision, host, worker: name, bucket, containerImageSha256,
     aliases: { workersDev: subdomain.enabled, previewUrls: subdomain.previews_enabled, domainPreviews: domain.previews_enabled },
     storage: { publicDev: managed.enabled, customDomains: custom.domains.length,
       deleteAfterSeconds: expiry.sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0) },
     diagnostics: { applicationLogs: obs.logs.enabled, persistence: obs.logs.persist, invocationLogs: obs.logs.invocation_logs,
       queryRedaction: obs.redact_query_string, traces: obs.traces.enabled, logpush: settings.logpush,
-      tailConsumers: settings.tail_consumers.length },
+      tailConsumers: settings.tail_consumers.length, containerLogs },
     ruleVersion: rule.version,
     rate: { expression: rule.expression, action: rule.action, enabled: rule.enabled,
       policy: { ...policy, characteristics: [...policy.characteristics].sort() } }
@@ -236,7 +261,8 @@ export async function captureScannerSettings(commit, env = process.env, request 
   const observed = await withHttpOperationDeadline({ label: "provider readback", timeoutMs: 60_000 }, async signal => {
     return readScannerSettings(async path => {
       const decoded = await providerGet(request, token, signal, path);
-      if ((decoded.result_info?.total_pages ?? 1) > 1 ||
+      if ((decoded.result_info?.total_pages ?? 1) > 1 || decoded.result_info?.next_page_token ||
+          decoded.result_info?.cursor || decoded.result_info?.is_truncated === true ||
           (Array.isArray(decoded.result) && decoded.result_info?.total_count > decoded.result.length)) {
         throw new Error("Incomplete provider response");
       }

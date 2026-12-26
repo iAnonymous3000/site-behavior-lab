@@ -32,13 +32,32 @@ individual request.
   records outside the guarantee. The historical observation intentionally
   fails the stricter check.
 
+At 02:33 UTC a second read of this revision found container logging
+enabled. The observed image digest matched the prior deployment receipt.
+A separate zone read at 02:30 found tracing off and zero enabled zone
+Logpush jobs. The zone Logpull retention flag was unavailable. No request
+events were retrieved. These readings cannot establish account-wide
+retention or deletion.
+
+The scanner now requests that Cloudflare disable
+[container logging](https://developers.cloudflare.com/containers/faq/#how-do-container-logs-work)
+explicitly on each container. The Worker still emits limited operational
+diagnostics. Health checks and their failure alerts continue independently.
+Losing container output means an operator may need to reproduce a failure
+with a local synthetic site. Keep that output private. A container network
+mode labeled private does not demonstrate a firewall on outgoing traffic.
+
 ### Reproduce the configuration check
 
 Use a short-lived, read-only Cloudflare profile for the site zone and its
 account. Supply `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID` and
 `CLOUDFLARE_API_TOKEN` through the environment. The reader checks the zone,
-rate rules, Worker settings, routes, domains and bucket settings. It never
-queries visitor logs. Use the full expected production SHA from a separate
+rate rules, Worker settings, routes, domains, bucket settings and the
+production container application. Include read access to Containers. The
+version 2 reader requires explicit logging settings and the same immutable
+image digest at both reads. Compare `containerImageSha256` with the attested
+image from the selected main run. The reader never queries visitor logs.
+Use the full expected production SHA from a separate
 [deployment check](../RELEASE.md#live-release-proof).
 
 ```sh
@@ -51,7 +70,7 @@ node scripts/provider-readback.mjs --capture "$EXPECTED_SHA" > "$work/observed.j
 The [reader](../scripts/provider-readback.mjs) uses bounded GETs with redirects
 disabled and checks an exact policy before emitting any data. Review an
 unrecognized rule privately, even if it looks equivalent. Offline verification
-checks the contents and expected revision only. It cannot authenticate
+checks the contents and expected Worker revision only. It cannot authenticate
 a collector, check freshness, confirm routing, measure retention, inspect
 log content or test a network firewall. No release gate consumes this file.
 For archival R2 evidence use the [separate receipt](v3-share-retention.md#moving-permanent-evidence).

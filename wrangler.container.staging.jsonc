@@ -86,6 +86,9 @@
       // ScannerContainer class.
       "name": "site-behavior-lab-scanner-staging-container",
       "class_name": "ScannerContainer",
+      // Keep runtime output from the browser and server out of hosted logs.
+      // Worker failure categories and the separate health checks remain.
+      "observability": { "logs": { "enabled": false } },
       "image": "./Dockerfile",
       "image_vars": {
         "SITE_BEHAVIOR_LAB_BUILD_COMMIT": "__SITE_BEHAVIOR_LAB_BUILD_COMMIT__",

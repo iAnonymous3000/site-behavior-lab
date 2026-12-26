@@ -105,6 +105,9 @@
   "containers": [
     {
       "class_name": "ScannerContainer",
+      // Keep runtime output from the browser and server out of hosted logs.
+      // Worker failure categories and the separate health checks remain.
+      "observability": { "logs": { "enabled": false } },
       // Builds the repo Dockerfile (Next.js + Playwright Chromium).
       "image": "./Dockerfile",
       // Replaced by scripts/deploy-container.mjs from WORKERS_CI_COMMIT_SHA

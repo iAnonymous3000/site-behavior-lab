@@ -270,9 +270,19 @@ test("the production config closes the same second ingress both staging configs 
   assert.equal(config.name, "site-behavior-lab-scanner");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
-  assert.equal(config.observability.redact_query_string, true);
-  assert.equal(config.observability.logs.enabled, true);
-  assert.equal(config.observability.logs.invocation_logs, false);
+});
+
+test("Worker diagnostics do not enable container output or automatic invocation logs", () => {
+  for (const suffix of ["", ".staging", ".watch-staging"]) {
+    const file = path.join(ROOT, "wrangler.container" + suffix + ".jsonc");
+    const { config, error } = ts.parseConfigFileTextToJson(file, readFileSync(file, "utf8"));
+    assert.equal(error, undefined);
+    assert.equal(config.observability.logs.enabled, true);
+    assert.equal(config.observability.logs.invocation_logs, false);
+    assert.equal(config.observability.redact_query_string, true);
+    assert.deepEqual(config.containers.map((c: { observability: unknown }) => c.observability),
+      [{ logs: { enabled: false } }]);
+  }
 });
 
 test("staging config is isolated, gated, and pinned to its exact coordinator origin", () => {

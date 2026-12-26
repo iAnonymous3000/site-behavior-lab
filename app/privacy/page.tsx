@@ -364,7 +364,9 @@ export default function PrivacyPage() {
             <a href="https://developers.cloudflare.com/workers/observability/logs/workers-logs/" rel="noreferrer">
               Workers Logs
             </a>{" "}
-            for up to seven days. Other network and security records can have different retention periods.
+            for up to seven days. We configure the scanner to keep operational diagnostics at the edge,
+            disable automatic request logging for the Worker and turn off separate container logs.
+            Other network and security records can have different retention periods.
             The <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/provider-review.md"
               rel="noreferrer">dated provider checks</a> describe which logs were enabled and which
             deletion rules were configured. They cannot show when a particular record was erased.

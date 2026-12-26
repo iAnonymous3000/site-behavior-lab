@@ -643,7 +643,11 @@ digests; it does not replace the underlying receipts.
 1. Verify that the Cloudflare WAF ceiling covers both `POST /api/v3/scan` and
    `POST /api/v3/investigate`, sits above each stricter in-app quota, and has a
    bounded proof that it rejects traffic at the intended boundary.
-2. Verify the effective Worker/container log-retention window and execute one
+2. Check the [scanner logging readback](provider-review.md#reproduce-the-configuration-check)
+   against the attested image. The Worker retains application diagnostics.
+   Automatic invocation logs and the separate container log stream should be
+   off. Do not enable request or container logging to fill an evidence gap.
+   Verify the effective Worker/container log-retention window and execute one
    bounded query that can diagnose a failed health or synthetic run without
    retaining report evidence or target details beyond the documented policy.
 3. Keep the repo's R2 delete-canary Worker independently credentialed and the
