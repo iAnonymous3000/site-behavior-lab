@@ -150,7 +150,9 @@ a new scan.
    error rates remain unmeasured. Our [December 17 repeat visits](research/v3-fieldwork/README.md#december-17-2026-results)
    show how request counts and third-party domains varied on a fixed
    sample. The [local controls](docs/post-rc1-checks.md) test the scanner
-   against known page behavior.
+   against known page behavior. You can also [replay two sets of browser
+   and receiver records](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
+   offline to see which requests the scanner missed.
 
 For each limit, the [catalog page](https://sitebehavior.org/catalog/) says
 whether a test enforces it against the scanner source or it rests on review.
@@ -161,8 +163,10 @@ whether a test enforces it against the scanner source or it rests on review.
 - After loading the page and checking the banner, the scanner
   normally requests scrolls to 35, 70 and 100 percent of the initial page
   height. The `scroll-interaction` phase groups traffic by when it began.
-  From `sbl-v3.34.0`, the wait after those steps is two seconds instead
-  of 1.2. Check for requests near the recorded network cutoff.
+  From `sbl-v3.37.0`, the scanner waits 3 seconds after the final scroll step
+  on both sides of a comparison. Versions 3.34 through 3.36 waited 2 seconds.
+  Earlier versions waited 1.2 seconds. Compare matching versions and check
+  for requests near the [recorded cutoff](docs/limitations.md#reading-a-v334-visit).
   From `sbl-v3.6.0`, the scanner checks the page position with Chromium
   before and after scrolling. A long page must move down to at least its
   original bottom. A page that fit at the start must still fit. An
@@ -177,6 +181,9 @@ whether a test enforces it against the scanner source or it rests on review.
   further checks makes the test partial. Earlier reports may lack discovery
   information. A zero covers only qualifying third-party or aliased sends
   in the tested fields and channels. A send can occur after capture ends.
+  From `sbl-v3.37.0`, a [limited second check](docs/limitations.md#reading-a-v3-visit)
+  can find literal test values in omitted plain text uploads up to 256 KiB.
+  These uploads still count as partial coverage.
   Historical v1/v2 reports give a typed-field count only if at least one field accepted the value. If no field accepted it, those reports carry
   no typed-field count.
 - Live v3 marks network capture partial for shared workers and for service

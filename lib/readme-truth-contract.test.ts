@@ -32,6 +32,7 @@ import { MAX_SCAN_DURATION_MS } from "./scan-deadlines";
 import { V3_SINGLE_SCAN_DEADLINE_MS, V3_COMPARISON_SCAN_DEADLINE_MS } from "./v3/scan-deadlines";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import { MAX_V3_REQUESTS } from "./v3/scanner/cdp-network";
+import { SCROLL_DWELL_MS } from "./v3/scanner/scroll-phase";
 import { INVESTIGATION_COST, INVESTIGATION_LIMITS } from "./v3/online/protocol";
 
 const root = process.cwd();
@@ -49,6 +50,13 @@ const methodology = readFileSync(path.join(root, "app/methodology/page.tsx"), "u
  * prose, which is how the About-footer and setUrlError guards ended up breaking
  * on refactors while missing the defects they existed to catch.
  */
+
+test("the quick guide gives the current post-scroll wait", () => {
+  const guide = readme.replace(/\s+/g, " ");
+  const declared = /waits ([0-9]+(?:\.[0-9]+)?) seconds after the final scroll step\b/.exec(guide);
+  assert.ok(declared, "missing scroll timing in the quick guide");
+  assert.equal(Number(declared[1]) * 1_000, SCROLL_DWELL_MS);
+});
 
 /**
  * The README claimed the WAF and log-retention follow-ups were closed. Both

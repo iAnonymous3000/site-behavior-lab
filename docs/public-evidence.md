@@ -59,7 +59,7 @@ listing in a client directory is implied.
 | Tool | Example arguments | What to check |
 | --- | --- | --- |
 | `propose` | `{"topic":"policy"}` | Suggest a human review. No domain, credentials, authorization or automatic measurement. Other topics are `signals`, `refusal` and `markers`. |
-| `lookup` | `{"domain":"cdc.gov"}` | Baseline, reviews, historical links and the website directory and federal registration are separate. |
+| `lookup` | `{"domain":"cdc.gov"}` | Distinguish recorded visits and reviews from the dated website directory and federal registration records. |
 | `search` | `{"query":"cdc.gov Google Analytics"}` | Up to ten ranked public references. A domain restricts the results to that site. |
 | `fetch` | `{"id":"cdc-disclosure"}` | Exact published ID, dated answer, scope, source pointers, counterevidence and follow-up. |
 | `compare` | `{"domain":"cdc.gov","condition":"gpc"}` | One paired contrast for same-site analytics patterns. Check `supported` before interpreting it. |

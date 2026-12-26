@@ -17,9 +17,13 @@ API, and a release tag never declares one.
 - The [December 21 sample](research/v3-fieldwork/README.md#december-21-publication-review)
   retains 22 of 28 attempted homepages. Visit interpretation 3 explains
   why a general comparison can lack a same-site analytics answer.
+- Readers can [replay two dated receiver samples](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
+  offline, compare which domains changed between paired visits and
+  distinguish a federal domain registration from an observed request.
 - Both live submission routes share the outer rate limit. The scanner
-  configuration requests query-string redaction. See the
-  [dated settings review](docs/provider-review.md) for scope and limits.
+  configuration requests query-string redaction and disables container
+  log collection. See the [dated settings review](docs/provider-review.md)
+  for scope and limits.
 
 - Investigations start with saved evidence or an observation-only plan.
   Active checks require an explicit choice. Repeated studies show
