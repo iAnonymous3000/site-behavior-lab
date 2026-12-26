@@ -2218,6 +2218,13 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
 async function assertStaticAgentSummary(publicBase, row, entry, report) {
   const { reportId, canonicalDomain, scannedAt, reportDigest, sha256 } = entry;
   const { scannerVersion } = report.provenance;
+  const minor = Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]);
+  // Cross-check the exported reader against what the saved decoder could
+  // establish. Earlier Ads groups counted even an empty email envelope.
+  const ambiguousEmail = b => minor < 33 && b.format === "google-ads" && b.identifierCategories?.includes("email");
+  const unread = b => !b.complete || ambiguousEmail(b) || b.format === "clarity-collect" ||
+    (minor < 31 && b.format === "cloudflare-zaraz") ||
+    (minor < 33 && ["adobe-web-sdk", "snap-pixel", "tiktok-pixel"].includes(b.format));
   const sourceUrl = `${publicBase}/v3/${entry.file}`;
   const markdown = await readFile(path.join(outDir, "v3", "summaries", reportId, "report.md"));
   const text = new TextDecoder("utf-8", { fatal: true }).decode(markdown);
@@ -2236,8 +2243,12 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
     const sameSite = a.beacons.filter(b => b.firstPartyEndpoint).reduce((sum,b) => sum + b.requests, 0);
     if (row.path !== pointer || row.visit !== i + 1 || !text.includes(pointer + "/beacons") ||
         (row.analytics.complete && (row.analytics.sameSiteRequests !== sameSite ||
-          a.probes.network.status !== "complete" || a.probes.beacons.status !== "complete")) ||
-        row.analytics.groups.some(g => g.path !== pointer + "/beacons/" + g.index || a.beacons[g.index]?.requests !== g.requests)) {
+          a.probes.network.status !== "complete" || a.probes.beacons.status !== "complete" || a.beacons.some(unread))) ||
+        row.analytics.groups.some(g => {
+          const b = a.beacons[g.index];
+          return !b || g.path !== pointer + "/beacons/" + g.index || b.requests !== g.requests ||
+            (unread(b) && g.complete !== false) || (ambiguousEmail(b) && g.contactFields.includes("email"));
+        })) {
       fail("Invalid findings pointers or counts for " + reportId);
     }
   }
@@ -2261,7 +2272,7 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   };
   // Earlier Shields visits could answer browser permission checks
   // locally. Those rows cannot support a comparison with a real request.
-  const simulatedPermission = visit => Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 33 &&
+  const simulatedPermission = visit => minor < 33 &&
     visit.conditions.shieldsMode !== "off" &&
     (visit.probes.network.simulatedPreflights > 0 ||
       visit.network.some(row => row.method === "OPTIONS" && row.initiator?.type === "preflight"));
@@ -2279,7 +2290,7 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   // Recompute the reader correction from the pinned source. A raw
   // "complete" is insufficient for pre-settling short reads and topics.
   const withheldPolicy = arm.probes.policy.status === "complete" && arm.policy &&
-    ((Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 31 && arm.policy.textLength < 3000) ||
+    ((minor < 32 && arm.policy.textLength < 3000) ||
       /\/(?:issues?|topics?|tags?|categor(?:y|ies))\/privacy(?:\.html?)?\/?$/i.test(new URL(arm.policy.url).pathname));
   if (withheldPolicy && (file.visits[0].policy !== null ||
       !text.includes("| Privacy policy | unavailable | No") ||
@@ -2289,10 +2300,9 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   for (const name of ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"]) {
     const coverage = row.coverage?.[name];
     const probe = arm.probes[name];
-    const lostFingerprintCoverage = name === "fingerprinting" && lostDocument &&
-      probe.status === "complete" && !probe.reason && !probe.omittedCount;
-    const expectedStatus = name === "policy" && withheldPolicy ? "unavailable" :
-      lostFingerprintCoverage ? "partial" : probe.status;
+    const limited = probe.status === "complete" && !probe.reason && !probe.omittedCount &&
+      ((name === "fingerprinting" && lostDocument) || (name === "beacons" && arm.beacons.some(unread)));
+    const expectedStatus = name === "policy" && withheldPolicy ? "unavailable" : limited ? "partial" : probe.status;
     const needsNetwork = ["keystrokes", "beacons", "cname", "policy"].includes(name);
     if (coverage?.status !== expectedStatus || !Array.isArray(coverage.gaps) || coverage.eligible !== (coverage.gaps.length === 0) ||
         (coverage.eligible && (incomplete || expectedStatus !== "complete" || probe.reason || probe.omittedCount ||
