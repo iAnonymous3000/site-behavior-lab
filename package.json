@@ -172,7 +172,7 @@
     "ts-json-schema-generator": "2.10.0",
     "typescript": "^7.1.2",
     "undici": "8.14.1",
-    "wrangler": "^4.176.2",
+    "wrangler": "^4.177.0",
     "ws": "8.23.1"
   }
 }
