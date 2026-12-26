@@ -63,6 +63,12 @@ npm run build:pages
 npm run test:smoke:static
 ```
 
+The app and Docker smoke tests visit the project’s live homepage at
+`https://sitebehavior.org/` through the guarded scanner. They exercise
+the real scan, comparison and saved report paths. A failed load or challenge
+stops the test. Do not run them without permission. Use the static fixture
+above to test the browser interface without requesting visits.
+
 ## Changes to measurements
 
 - Keep failed loads, challenges, skipped probes and partial coverage visible.

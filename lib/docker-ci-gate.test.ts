@@ -242,14 +242,21 @@ globalThis.fetch = async () => {
   }
 });
 
-test("app smoke selects one site on target failure only and fails when none can load", async () => {
+test("app smoke uses only the project site and stops on failures or challenges", async () => {
   type Result = { response: { status: number }; value: unknown };
-  const { selectSmokeTarget } = await new Function("url", "return import(url)")(
+  const { selectSmokeTarget, assertLoaded } = await new Function("url", "return import(url)")(
     pathToFileURL(path.join(root, "scripts/smoke-test.mjs")).href
-  ) as { selectSmokeTarget(submit: (body: string) => Promise<Result>): Promise<{ target: string }> };
+  ) as { assertLoaded(report: unknown, count: number): void; selectSmokeTarget(submit: (body: string) => Promise<Result>): Promise<{ target: string }> };
   const result = (status: number, loadOutcome?: string): Result => ({
     response: { status }, value: { ok: status === 200, report: { schemaVersion: 3, leadArm: { loadOutcome } } }
   });
+  const loaded = { loadOutcome: "ok", httpStatus: 200 };
+  const pair = (arm: object) => ({ leadArm: loaded, comparisonArms: [arm] });
+  assertLoaded(pair(loaded), 2);
+  assert.throws(() => assertLoaded({ leadArm: loaded }, 2), /did not load/);
+  assert.throws(() => assertLoaded(pair(loaded), 1), /did not load/);
+  assert.throws(() => assertLoaded(pair({ ...loaded, loadOutcome: "bot-wall" }), 2), /did not load/);
+  assert.throws(() => assertLoaded(pair({ ...loaded, httpStatus: 403 }), 2), /did not load/);
   const good = result(200, "ok");
   const run = (...queue: Result[]) => {
     const urls: string[] = [];
@@ -262,13 +269,13 @@ test("app smoke selects one site on target failure only and fails when none can 
     return { selected, urls };
   };
   const first = run(good);
-  assert.equal((await first.selected).target, "https://example.com/");
-  for (const failure of [result(502), result(504), result(200, "bot-wall"), result(200, "navigation-error")]) {
-    const fallback = run(failure, good);
-    assert.equal((await fallback.selected).target, "https://sitebehavior.org/");
-    assert.deepEqual(fallback.urls, ["https://example.com", "https://sitebehavior.org"]);
+  assert.equal((await first.selected).target, "https://sitebehavior.org/");
+  assert.deepEqual(first.urls, ["https://sitebehavior.org"]);
+  for (const failure of [result(502), result(504), result(200, "bot-wall"), result(200, "timeout"), result(200, "navigation-error")]) {
+    const stopped = run(failure, good);
+    await assert.rejects(stopped.selected, /invalid response|did not load/);
+    assert.deepEqual(stopped.urls, ["https://sitebehavior.org"]);
   }
-  await assert.rejects(run(result(502), result(200, "timeout")).selected, /every candidate/);
   for (const failure of [result(200), result(200, "invented"), result(403), result(429), result(503),
     { response: { status: 504 }, value: { error: "smoke-secret" } }]) {
     const hard = run(failure, good);

@@ -107,24 +107,22 @@ async function requestText(
   );
 }
 
-// Keep every later check on the same site. Retry only actual target failures,
-// never a malformed report, an access error, or a missing API contract.
+// The local app and Docker both run a real browser. Use the project’s
+// own homepage throughout. A challenge or a failed load ends the check.
 export async function selectSmokeTarget(submit = submitScan) {
-  for (const target of ["https://example.com/", "https://sitebehavior.org/"]) {
-    const { response, value } = await submit(JSON.stringify({
-      url: target + "?token=smoke-secret#frag",
-      device: "desktop", gpcEnabled: true, consentMode: "observe"
-    }));
-    if (JSON.stringify(value)?.includes("smoke-secret")) fail("v3 scan response retained a private URL value");
-    if (response.status === 502 || response.status === 504) continue;
-    const outcome = value?.report?.leadArm?.loadOutcome;
-    if (response.status !== 200 || value?.ok !== true ||
-        value.report?.schemaVersion !== scanReportSchemaVersion || !LOAD_OUTCOMES_V3.includes(outcome)) {
-      fail(`clean scan returned an invalid response (HTTP ${response.status})`);
-    }
-    if (outcome === "ok") return { target, clean: value };
+  const target = "https://sitebehavior.org/";
+  const { response, value } = await submit(JSON.stringify({
+    url: target + "?token=smoke-secret#frag",
+    device: "desktop", gpcEnabled: true, consentMode: "observe"
+  }));
+  if (JSON.stringify(value)?.includes("smoke-secret")) fail("v3 scan response retained a private URL value");
+  const outcome = value?.report?.leadArm?.loadOutcome;
+  if (response.status !== 200 || value?.ok !== true ||
+      value.report?.schemaVersion !== scanReportSchemaVersion || !LOAD_OUTCOMES_V3.includes(outcome)) {
+    fail(`clean scan returned an invalid response (HTTP ${response.status})`);
   }
-  fail("clean scan failed on every candidate target");
+  if (outcome !== "ok") fail(`project homepage did not load (${outcome})`);
+  return { target, clean: value };
 }
 
 async function apiChecks() {
@@ -137,7 +135,8 @@ async function apiChecks() {
   const { target, clean } = await selectSmokeTarget();
   const cleanReport = clean.report;
   const requests = cleanReport.leadArm.summary?.totalRequests;
-  if (cleanReport.leadArm.httpStatus !== 200 || !Number.isSafeInteger(requests) || requests < 1) {
+  assertLoaded(cleanReport, 1);
+  if (!Number.isSafeInteger(requests) || requests < 1) {
     fail(`clean page v3 scan did not produce a successful report: ${smokeResponseSummary(clean)}`);
   }
   if (
@@ -202,6 +201,7 @@ async function apiChecks() {
   ) {
     fail(`v3 GPC comparison scan did not produce a saved off/on report: ${smokeResponseSummary(comparison)}`);
   }
+  assertLoaded(compReport, 2);
   const { value: savedComparison } = await requestJson(
     `${baseUrl}${comparison.apiPath}`,
     {},
@@ -234,7 +234,7 @@ async function apiChecks() {
   pass("API rejects non-HTTP protocols");
 
   const customPort = await postScan({
-    url: "https://example.com:8443",
+    url: "https://sitebehavior.org:8443",
     device: "desktop",
     gpcEnabled: true,
     consentMode: "observe"
@@ -344,12 +344,8 @@ async function uiChecks(target) {
     await expectText(page.locator("h1"), "See what a site does.");
     pass("home page renders tagline");
 
-
-    const v3PostPromise = page.waitForRequest(
-      (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v3/scan"
-    );
     await page.fill("#url", target);
-    await confirmPlan(page, 1);
+    const single = await confirmPlan(page, 1);
     const loadingState = page.locator(".loading-state");
     await loadingState.waitFor({ state: "visible", timeout: 5_000 });
     const loadingSemantics = await loadingState.evaluate((element) => ({
@@ -360,10 +356,9 @@ async function uiChecks(target) {
       fail("the loading panel root is a live status region");
     }
     if (loadingSemantics.announcements.length !== 1) fail("scan loading state lacks its bounded status announcement");
-    await v3PostPromise;
     pass("homepage scan submits directly to POST /api/v3/scan with bounded status announcement");
 
-    await waitForV3ReportOrError(page, 60_000);
+    await waitForLoadedReport(page, single);
     await expectText(page.locator('[data-report-v3="true"]'), hostname);
     await page.getByRole("button", { name: /Visit Scope & Provenance/i }).click();
     await expectText(page.locator('[data-report-v3="true"]'), `Playwright: ${playwrightPackage.version}`);
@@ -371,8 +366,7 @@ async function uiChecks(target) {
     pass("desktop UI renders live v3 scan report");
 
     await page.getByRole("button", { name: "GPC diff" }).click();
-    await confirmPlan(page, 2);
-    await waitForV3ReportOrError(page, 90_000);
+    await waitForLoadedReport(page, await confirmPlan(page, 2));
     await expectText(page.locator("#report"), "Visit comparisons");
     await expectText(page.locator("#report"), "Global Privacy Control (Sec-GPC: 1)");
     pass("desktop UI renders v3 GPC comparison");
@@ -464,8 +458,7 @@ async function uiChecks(target) {
     pass("mobile home layout fits viewport");
 
     await page.fill("#url", target);
-    await confirmPlan(page, 1);
-    await waitForV3ReportOrError(page, 60_000);
+    await waitForLoadedReport(page, await confirmPlan(page, 1));
     const reportOverflow = await hasHorizontalOverflow(page);
     if (reportOverflow) fail("mobile v3 report has page-level horizontal overflow");
     pass("mobile v3 report layout fits viewport");
@@ -508,19 +501,35 @@ async function confirmPlan(page, count) {
   await expectText(review, "Typing is off.");
   if (scanAccessToken) await review.getByLabel("Scanner access key").fill(scanAccessToken);
   const name = count === 1 ? "Start 1 visit" : "Start 2 visits";
-  await review.getByRole("button", { name, exact: true }).click();
+  const [request] = await Promise.all([
+    page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/v3/scan"),
+    review.getByRole("button", { name, exact: true }).click()
+  ]);
+  return { request, count };
 }
 
-async function waitForV3ReportOrError(page, timeout) {
-  const state = await Promise.race([
-    page.waitForSelector('[data-report-v3="true"]', { timeout }).then(() => "report"),
-    page.waitForSelector(".error-banner", { timeout }).then(() => "error")
-  ]);
-
-  if (state === "error") {
-    const errorText = await page.locator(".error-banner").innerText();
-    fail(`report did not render: ${errorText}`);
+// A refusal can still produce a well-formed, visible report. Check the
+// specific submission before starting another visit to the same host.
+export function assertLoaded(report, count) {
+  const arms = [report?.leadArm, ...(report?.comparisonArms ?? [])];
+  if (arms.length !== count || arms.some(arm => arm?.loadOutcome !== "ok" || arm.httpStatus !== 200)) {
+    fail("the project homepage did not load on every requested visit");
   }
+}
+
+async function waitForLoadedReport(page, { request, count }) {
+  const timeout = count === 1 ? 60_000 : 90_000;
+  await withHttpOperationDeadline({ timeoutMs: timeout, label: "Browser scan" }, async () => {
+    const response = await request.response();
+    if (!response?.ok()) fail("the browser scan did not return a successful result");
+    const bytes = await response.body();
+    if (bytes.length > jsonResponseMaxBytes) fail("the browser scan exceeded its response budget");
+    let result;
+    try { result = JSON.parse(bytes.toString("utf8")); }
+    catch { fail("the browser scan returned unreadable JSON"); }
+    assertLoaded(result?.report, count);
+    await page.waitForSelector('[data-report-v3="true"]', { timeout });
+  });
 }
 
 async function expectText(locator, expected) {

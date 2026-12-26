@@ -369,7 +369,7 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
 }
 
 // Also runnable against an already built local app without the external
-// example.com visits made by the rest of scripts/smoke-test.mjs.
+// sitebehavior.org visits made by the rest of scripts/smoke-test.mjs.
 if (import.meta.main) {
   const browser = await chromium.launch({ headless: true });
   try {

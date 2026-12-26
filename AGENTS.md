@@ -39,8 +39,8 @@ work. Use the [documentation index](docs/README.md) to find the relevant guide.
 
 - Prefer local fixtures. Scan only sites the user owns or has permission to
   test, within the authorized scope. Respect refusals and challenges. Even
-  against a local app, `npm run test:smoke` can request visits to `example.com` and, on a
-  failed load, `sitebehavior.org`.
+  against a local app, `npm run test:smoke` requests real visits to
+  `sitebehavior.org`. Use the static fixture for offline checks.
   See [SECURITY.md](SECURITY.md#scope-and-acceptable-use).
 - Preserve the public scanner's URL checks and guarded proxy. The CLI's
   `--allow-loopback` keeps the proxy and allows only the target's loopback host
