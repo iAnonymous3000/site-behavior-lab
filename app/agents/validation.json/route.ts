@@ -1,4 +1,4 @@
-import { publishedCoverage, controlledSample, onlineSample } from "@/app/methodology/validation-data";
+import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample } from "@/app/methodology/validation-data";
 import { siteUrl } from "@/lib/site-url";
 import { evaluateV3Detectors } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
@@ -16,9 +16,11 @@ export function GET(): Response {
     constructedMessages: { scannerVersion: SCANNER_V3_VERSION, ...evaluateV3Detectors() },
     controlledPairs: controlledSample(),
     onlineReceiver: onlineSample(),
+    priorOnlineReceiver: previousOnlineSample(),
     fieldAccuracy: null,
     limits: [
       "No independent field labels. Do not infer accuracy from coverage or repeatability.",
+      "Receiver totals cover selected routes on controlled pages. Two recovered page views still lack a verified sender.",
       "The message tests include known development examples and inspection limits.",
       "Each detector's miss denominator is truePositive + falseNegative. False alarms use trueNegative + falsePositive.",
       "Interpretation compares source records with the current findings. The typing phase marker is not a network cutoff."

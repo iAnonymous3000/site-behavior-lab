@@ -5,7 +5,7 @@ import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger
 import { sitePagesBasePath } from "@/lib/site-url";
 import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { publishedCoverage, controlledSample, onlineSample } from "./validation-data";
+import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -84,6 +84,7 @@ function DetectorChecks() {
 function ControlledChecks() {
   const sample = controlledSample();
   const online = onlineSample();
+  const prior = previousOnlineSample();
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
   const counted = visits.reduce((n, v) => n + v.counted, 0);
@@ -115,12 +116,14 @@ function ControlledChecks() {
       <p>Reproduce with <code>npm run test:v3:fieldwork -- --controlled-pairs</code>.
         Launch order and elapsed times can vary.</p>
     </details>
-    <h3>What did the online investigation miss?</h3>
-    <p>In a separate local test of <code>{online.protocol}</code>, the server received{" "}
-      <strong>{online.received.pageViews} page views</strong>. The investigation recorded{" "}
-      <strong>{online.observed.pageViews}</strong>. Two requests came from a dedicated worker,
-      code running separately from the page. Both visits showed incomplete coverage.
-      The missing page views remained unknown.</p>
+    <h3>Did the online investigation record what reached the test server?</h3>
+    <p>On December 26, 2026, <code>{online.protocol}</code> recorded{" "}
+      <strong>{online.observed.pageViews} of {online.received.pageViews} page views</strong> received by the test server.
+      The previous run on December 25 with <code>{prior.protocol}</code> recorded{" "}
+      {prior.observed.pageViews} of {prior.received.pageViews}.</p>
+    <p>Both missing requests came from a dedicated worker, code running separately from the page.
+      The new reader can show the responses. The test page tells us what sent them.
+      The browser evidence alone leaves the sender unknown.</p>
     <p>We checked eight request types on each of {online.visits} visits to controlled pages.
       Of {online.routeChecks.toLocaleString("en-US")} counts, {online.matchingNonzero} agreed
       on a positive number and {online.matchingZeros.toLocaleString("en-US")} agreed on zero.

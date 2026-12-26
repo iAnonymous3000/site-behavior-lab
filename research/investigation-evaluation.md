@@ -149,6 +149,15 @@ total and the browser trace contained 61. The 324 header checks and 96
 comparisons of collection counts agreed. A different observed event can
 still establish collection even when a page view is missing.
 
+The [December 26 replay](v3-fieldwork/controlled-online-2026-12-26.json)
+at [65e60672](https://github.com/iAnonymous3000/site-behavior-lab/tree/65e60672f96836d98c57f13d7da2a3d021744bb4)
+uses version 8 and the same Chromium build. All 181 nonzero and 1,851 zero
+route counts agreed across the 254 visits. The receiver totals by route
+were unchanged. The trace recorded all 63 page views. The 324 header
+checks and 96 collection comparisons also agreed. The fixture and
+evaluator digests changed between runs. Neither run tests unselected
+routes, other sites or whether an investigator understood the evidence.
+
 The `contexts` page deliberately sends a page view from a dedicated
 worker on each full DNT visit. The receiver must record both. Version 7
 missed both and left the page-view metric unknown. Version 8 must show

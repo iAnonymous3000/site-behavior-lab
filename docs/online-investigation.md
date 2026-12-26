@@ -367,6 +367,11 @@ their page-label comparison and cannot establish a verified scanner region.
   the page trace. A surplus in the request counts makes coverage partial.
   Older trials with an observed dedicated worker are also treated as partial.
   Frame and worker headers may omit partitioned cookies.
+- From `sbl-online/8`, a browser context request missing from the page
+  stream can retain its own response and headers. It has an unknown sender
+  unless a specific source is supported. The reader never transfers a
+  response between equal URLs. The [two controlled runs](../research/investigation-evaluation.md#run-the-controlled-receiver-exercise)
+  compare the saved rows with an independent HTTPS receiver.
 - During ordinary visits, a change to the fragment alone no longer means
   the browser left the page. Marker trials and the address check immediately
   before a click still require an exact match. Marker checks now include

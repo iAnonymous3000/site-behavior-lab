@@ -16,14 +16,25 @@ test("agent validation separates field accuracy from constructed cases and repla
   assert.equal(response.schema, "sbl-validation/1");
   assert.equal(response.fieldAccuracy, null);
   const online = response.onlineReceiver;
-  const totals = readFileSync("research/v3-fieldwork/controlled-online-2026-12-25.json");
+  const totals = readFileSync("research/v3-fieldwork/controlled-online-2026-12-26.json");
+  const earlier = response.priorOnlineReceiver;
+  assert.equal(earlier.fileSha256, createHash("sha256").update(
+    readFileSync("research/v3-fieldwork/controlled-online-2026-12-25.json")).digest("hex"));
+  assert.equal(earlier.protocol, "sbl-online/7");
+  assert.equal(online.protocol, "sbl-online/8");
+  assert.equal(earlier.gaps.length, 2);
+  assert.equal(earlier.received.pageViews - earlier.observed.pageViews, 2);
+  assert.deepEqual(earlier.received, online.received);
+  assert.equal(online.visits, 254);
+  assert.equal(online.matchingNonzero, 181);
+  assert.equal(online.matchingZeros, 1851);
+  assert.equal(online.headerChecks, 324);
+  assert.equal(online.collectionComparisons, 96);
   assert.equal(online.fileSha256, createHash("sha256").update(totals).digest("hex"));
   assert.equal(online.visits * Object.keys(online.received).length, online.routeChecks);
   assert.equal(online.matchingZeros + online.matchingNonzero + online.gaps.length, online.routeChecks);
-  assert.equal(online.gaps.length, 2);
-  for (const key of Object.keys(online.received)) {
-    assert.equal(online.received[key] - online.observed[key], key === "pageViews" ? 2 : 0);
-  }
+  assert.deepEqual(online.gaps, []);
+  assert.deepEqual(online.received, online.observed);
   assert.doesNotMatch(totals.toString(), /https?:|sblcanary|localhost|127\.0\.0\.1|requestId|studySha256|checkpoints/i);
   const control = response.controlledPairs;
   assert.equal(control.chromiumSandboxRequested, true);

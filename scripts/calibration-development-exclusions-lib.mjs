@@ -385,6 +385,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
   "research/v3-fieldwork/consent-rehearsal.ts": "offline scoring exercise with invented reports and labels on reserved example URLs",
   "research/v3-fieldwork/controlled-online-2026-12-25.json": "aggregate counters from scripted local investigation pages, no field sites",
+  "research/v3-fieldwork/controlled-online-2026-12-26.json": "aggregate counters from scripted local investigation pages, no field sites",
   "research/v3-fieldwork/controlled-pairs-2026-12-25.json": "results from loopback visits and supplied DNS answers only, no field sites",
   "research/v3-fieldwork/controlled-pairs-2026-12-26.json": "results from loopback visits and supplied DNS answers only, no field sites",
   "research/v3-fieldwork/controlled-pairs.ts": "synthetic page generator and scoring for local visits without a field roster",

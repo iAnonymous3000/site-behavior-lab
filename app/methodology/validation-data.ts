@@ -25,6 +25,12 @@ export function controlledSample() {
 }
 
 export function onlineSample() {
+  return retained<typeof import("../../research/v3-fieldwork/controlled-online-2026-12-26.json")>(
+    "controlled-online-2026-12-26.json", "a624f8303b6b53e39ecb6f34a8e0c36213d11cc9543a6659592b4c4b80efe171"
+  );
+}
+
+export function previousOnlineSample() {
   return retained<typeof import("../../research/v3-fieldwork/controlled-online-2026-12-25.json")>(
     "controlled-online-2026-12-25.json", "f2443399c00d6d13865463daefddf259ea715cf9af1c9f31b90a334ad59eb19e"
   );
