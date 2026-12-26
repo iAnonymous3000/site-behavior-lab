@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import React from "react";
+import { analyze } from "./v3/online/analysis";
+import { openDownload } from "./v3/online/evidence";
 import { summarizeRepeatabilitySnapshot } from "./v3-repeatability-snapshot";
 import { countDetectorCases, evaluateV3Detectors } from "./v3-detector-evaluation";
 import { loadTsxModule, renderTsxElement } from "./v3-test-render";
@@ -110,6 +113,66 @@ test("agent validation separates field accuracy from constructed cases and repla
   }
 });
 
+test("published visitor counts replay from both sets of original loopback studies and socket receipts", async () => {
+  const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
+  const { priorOnlineReceiver, onlineReceiver, receiverReplay } = await route.GET().json();
+  assert.equal(receiverReplay.format, "sbl-loopback-replay/1");
+  assert.equal(receiverReplay.archives.length, 2);
+  for (const [index, archive] of receiverReplay.archives.entries()) {
+    const expected = index ? onlineReceiver : priorOnlineReceiver;
+    const file = "public/verification/receiver-" + archive.date + ".json.gz";
+    assert.ok(new URL(archive.url).pathname.endsWith(file.slice("public".length)));
+    const bytes = readFileSync(file);
+    assert.equal(bytes.length, archive.bytes);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), archive.sha256);
+    const raw = gunzipSync(bytes, { maxOutputLength: 1024 * 1024 }).toString("utf8");
+    assert.doesNotMatch(raw, /sblcanary|localhost|127\.0\.0\.1|bearer |@|\/Users\/|\/private\//i);
+    const { schema, totals, scenarios } = JSON.parse(raw);
+    assert.equal(schema, receiverReplay.format);
+    const { fileSha256, ...stored } = expected;
+    assert.deepEqual(totals, stored);
+    assert.equal(createHash("sha256").update(JSON.stringify(totals, null, 2) + "\n").digest("hex"), fileSha256);
+    assert.equal(scenarios.length, totals.scenarios);
+    const subjects = new Set<string>();
+    let visits = 0, comparisons = 0;
+    for (const { id, study, receiver } of scenarios) {
+      const text = JSON.stringify(study);
+      assert.equal(createHash("sha256").update(text).digest("hex"), receiver.studySha256);
+      const original = await openDownload(text);
+      assert.equal(original.evidence.intent.version, expected.protocol);
+      assert.equal(original.evidence.origin, "https://example.org");
+      assert.equal(original.evidence.intent.requestId, "1".repeat(32));
+      assert.ok(!original.receipt);
+      subjects.add(id);
+      const { matrix, all } = analyze(original);
+      const slots = all.filter(s => s.visit);
+      assert.equal(slots.length, receiver.rows.length);
+      visits += slots.length;
+      for (const { group, metrics, mode } of matrix) {
+        const covered = group.filter(s => s.usable);
+        const positive = covered.filter(s => {
+          const i = slots.indexOf(s);
+          assert.equal(receiver.rows[i].visit, i + 1);
+          const row = receiver.rows[i];
+          return row.pageViews || row.scrolls || row.frame || row.page || row.worker || row.pixel || row.conversion;
+        });
+        assert.equal(metrics.collection.tested, covered.length);
+        assert.equal(metrics.collection.yes, positive.length);
+        comparisons++;
+        if (id === "contexts" && mode === "dnt") {
+          const { planned, tested, yes } = metrics.pageView;
+          assert.deepEqual([planned, tested, yes], index ? [2, 2, 2] : [2, 0, 0]);
+        }
+      }
+      assert.equal(JSON.stringify(original), text);
+    }
+    assert.ok(subjects.has("contexts"));
+    assert.equal(subjects.size, totals.scenarios);
+    assert.equal(visits, totals.visits);
+    assert.equal(comparisons, totals.collectionComparisons);
+  }
+});
+
 test("the public validation section distinguishes decoder cases, eligible baselines and repeated visits", () => {
   const read = (file: string) => readFileSync("public/v3/" + file);
   const sample = auditV3Coverage(read("manifest.json"), read);
@@ -149,6 +212,8 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes("After a 2-second wait · 0 of 8 visits"));
   assert.ok(html.includes("After a 3-second wait · 8 of 8 visits"));
   assert.ok(html.includes("4.5 seconds"));
+  assert.ok(html.includes("verify-receiver-samples.py"));
+  for (const day of [25, 26]) assert.ok(html.includes("/verification/receiver-2026-12-" + day + ".json.gz"));
   assert.ok(html.includes("found a literal value after 130,000 characters"));
   assert.ok(html.includes("missed a value beyond its inspection limit"));
   assert.equal(html.split("<dt>").length - 1, sample.coverage.length);

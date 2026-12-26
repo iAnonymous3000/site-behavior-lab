@@ -111,6 +111,39 @@ a quiet page. Include positive and negative controls. Separate sites, trials
 and questions in the analysis. Several questions about one site share the
 same recording. They are not independent sites.
 
+## Replay the saved receiver observations offline
+
+Download the [December 25 archive](https://sitebehavior.org/verification/receiver-2026-12-25.json.gz)
+and [December 26 archive](https://sitebehavior.org/verification/receiver-2026-12-26.json.gz)
+or use the files under `public/verification`. Both contain controlled
+loopback results. Even when the test data names a real provider, that
+provider received no test visit. No reviewer identity or personal study
+is included. Never use these development recordings as held-out cases.
+
+Inspect the [standalone Python reader](../scripts/verify-receiver-samples.py).
+It needs no packages and makes no requests. From a checkout run
+
+```sh
+python3 -I -S scripts/verify-receiver-samples.py public/verification
+```
+
+For a manual check, decompress each file as JSON. For each entry in
+`scenarios`, the unmodified compact JSON of `study` in file order, with
+UTF-8 characters and no trailing newline, has the SHA-256 in
+`receiver.studySha256`. Enumerate `study.evidence.discovery[].visit` then
+`study.evidence.profiles[].visits[]` starting at one. Compare each with
+the corresponding item in `receiver.rows`. In the `contexts` scenario at
+visits 4 and 5, a server count of one and no successful `page_view` request
+in the December 25 record gives an unknown result. The December 26
+record has a 204 response in each. The browser did not identify the sender.
+
+The verifier groups selected events directly from the raw visit records.
+The separate [reader test](../lib/v3-validation-results.test.ts) compares
+the Lab’s displayed counts with the same receiver evidence. Shared visit
+ordinals and operator-controlled fixtures limit the independence of both
+checks. A digest protects exact bytes only when checked against a trusted
+copy. These exercises cannot authenticate their own acquisition.
+
 ## Run the controlled receiver exercise
 
 Use a fresh private directory, the pinned Node toolchain, OpenSSL and the

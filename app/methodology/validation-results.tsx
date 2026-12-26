@@ -5,7 +5,7 @@ import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger
 import { sitePagesBasePath } from "@/lib/site-url";
 import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample } from "./validation-data";
+import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample, receiverReplay } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -85,6 +85,7 @@ function ControlledChecks() {
   const sample = controlledSample();
   const online = onlineSample();
   const prior = previousOnlineSample();
+  const replay = receiverReplay();
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
   const counted = visits.reduce((n, v) => n + v.counted, 0);
@@ -128,6 +129,23 @@ function ControlledChecks() {
       Of {online.routeChecks.toLocaleString("en-US")} counts, {online.matchingNonzero} agreed
       on a positive number and {online.matchingZeros.toLocaleString("en-US")} agreed on zero.
       The pages were designed for these checks. Their results cannot establish a field error rate.</p>
+    <details className="method-repeats">
+      <summary>Recheck both runs without installing the Lab</summary>
+      <p>Each download pairs 13 synthetic studies with the receiving server’s counters.
+        The server and scanner share visit numbers. In the <code>contexts</code> scenario,
+        compare visits 4 and 5. In each run the server counted one page view on each visit.
+        The earlier browser record was incomplete for both.</p>
+      <nav className="method-links" aria-label="Controlled receiver recordings">
+        {replay.archives.map(archive => <a key={archive.date} href={new URL(archive.url).pathname} download>
+          {archive.date} · compressed JSON ({Math.ceil(archive.bytes / 1024)} KiB)
+        </a>)}
+        <a href={replay.verifier} rel="noreferrer">Inspect the Python verifier</a>
+      </nav>
+      <p>Save the verifier beside both downloads. From that directory run{" "}
+        <code>python3 -I -S verify-receiver-samples.py .</code> It checks both file digests,
+        then compares each visit offline. This checks the recorded counts.
+        It cannot establish that the collector captured every event.</p>
+    </details>
   </>;
 }
 

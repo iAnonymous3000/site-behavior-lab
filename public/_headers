@@ -74,3 +74,8 @@
 
 /llms.txt
   Content-Type: text/plain; charset=utf-8
+
+# Download the archived compressed bytes as a file, without interpreting the synthetic pages.
+/verification/*
+  Content-Type: application/gzip
+  Content-Disposition: attachment
