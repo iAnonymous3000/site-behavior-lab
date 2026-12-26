@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
 import { MAX_ACTIVE_TEXT_BYTES } from "./v3/capture-limits";
+import { prepareInspection } from "./v3/inspect";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { partyKey } from "./domain-utils";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
@@ -736,7 +738,14 @@ test("Chromium sends large plain text. Bounded literal hits survive while decodi
     assert.equal(arm.probes.network.status, "complete");
     const gap = { status: "partial", reason: "payload-inspection-incomplete" };
     assert.deepEqual(arm.probes.beacons, gap);
-    assert.equal(arm.beacons.find((b) => b.endpointHost === "localhost")?.complete, false);
+    const group = arm.beacons.find(b => b.endpointHost === "localhost");
+    assert.equal(group?.complete, false);
+    const post = arm.network.find(r => r.domain === "localhost" && r.method === "POST" &&
+      new URL(r.url).pathname === "/g/collect");
+    assert.equal(post?.status, 204);
+    assert.equal(group?.responseRequestId, post.id);
+    const opened = prepareInspection(JSON.parse(JSON.stringify(toPublicScanReportV3(report))));
+    assert.equal(opened.leadArm.beacons.find(b => b.endpointHost === "localhost")?.responseRequestId, post.id);
     if (path === "passive") assert.equal(arm.probes.keystrokes.status, "skipped");
     else {
       assert.equal(arm.keystrokes.fieldsTyped, 1);

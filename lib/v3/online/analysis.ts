@@ -646,7 +646,9 @@ export function analyze(bundle: Bundle) {
     (conflict ? ". Conflicting locations. The visitor region is unknown" : "") : pageRegion;
   const scope = !file.intent.choices ? "Refusal checks off" :
     !controls.confirmed.planned ? "No refusal tested" : controls.readings.summary;
-  const coverage = scope + " · " + (source.noticeFound ? "Privacy notice identified" : "No separate notice verified") +
+  const noticeLabel = !source.noticeFound ? "No separate notice verified" :
+    file.intent.version === ONLINE_VERSION ? "Privacy notice identified" : "Notice page recorded · scope unverified";
+  const coverage = scope + " · " + noticeLabel +
     " · " + plural(source.statements.length, "matched statement") +
     (source.withheld.length ? " · " + source.withheld.length + " withheld for review" : "");
   const highlights = notes.filter(n => n.summary && n.key !== headline.key &&

@@ -45,10 +45,11 @@ export function disclosures(rows: Sample[], host: string, current: boolean, day:
   // Settings can identify a cookie document. Like a vendor list it can
   // supply a positive match, but cannot stand in for the site's notice.
   const { identified, incomplete } = noticeCoverage(rows);
-  const linked = (d: Sample) => !noticeCandidate(d);
+  const limited = full.filter(d => d.visit!.notice!.scope);
+  const verified = full.filter(d => !d.visit!.notice!.scope);
   const gaps = supplementGaps(rows, current);
-  const primary = full.some(noticeCandidate);
-  const comparable = primary && !incomplete && full.length === docs.length && !gaps.length &&
+  const primary = verified.some(noticeCandidate);
+  const comparable = primary && !incomplete && !limited.length && full.length === docs.length && !gaps.length &&
     !docs.some(d => d.visit!.incompleteLinks);
   const mentioned = unique(full.flatMap(d => d.visit!.notice!.mentioned ?? []));
   const observationsByName = new Map<string, Observation[]>();
@@ -65,14 +66,17 @@ export function disclosures(rows: Sample[], host: string, current: boolean, day:
       hit.name === name ? [{ ...hit, id: d.id, weak: ambiguous(hit.alias),
         pointer: d.path + "/detail/review/names/" + i }] : []));
     const uncertain = terms.some(t => t.weak);
-    const direct = found.filter(noticeCandidate);
-    const extra = found.filter(linked);
+    const direct = found.filter(d => identified.includes(d));
+    const extra = found.filter(d => !noticeCandidate(d) && verified.includes(d));
+    const possible = found.filter(d => limited.includes(d));
     const area = evidence.category;
     const topics = (area === "analytics" || area === "advertising") ?
       full.filter(d => d.visit!.notice!.topics.includes(area)) : [];
     const parts: string[] = [];
-    if (direct.length) parts.push("Name matched in the notice · " + ids(direct) + ".");
+    if (direct.length) parts.push((current ? "Name matched in the notice · " :
+      "Name matched in earlier text with unverified scope · ") + ids(direct) + ".");
     if (extra.length) parts.push("Name matched in a linked document · " + ids(extra) + ".");
+    if (possible.length) parts.push("Name matched in an unverified document · " + ids(possible) + ". Comparison withheld.");
     if (uncertain) parts.push("An ordinary word also matches a catalog alias. Check the context before attributing it to a service.");
     if (comparable && !found.length && !uncertain && topics.length) parts.push("The " + area + " topic appeared in " + ids(topics) +
       ". No matching product name was found in the checked text.");
@@ -83,7 +87,8 @@ export function disclosures(rows: Sample[], host: string, current: boolean, day:
     return {
       name, evidence, terms, uncertain, answer: parts.join(" "), visits: unique(observations.map(o => o.ref.sample.id)),
       references: [evidence.ref, ...checked.map(sample => ({ sample, matches: [] }))] as Reference[],
-      pointers: [evidence.pointer, ...terms.map(t => t.pointer), ...checked.map(d => d.path + "/notice/mentioned"), ...gaps.map(g => g.pointer),
+      pointers: [evidence.pointer, ...terms.map(t => t.pointer), ...checked.map(d => d.path + "/notice/mentioned"),
+        ...checked.filter(d => d.visit!.notice!.scope).map(d => d.path + "/notice/scope"), ...gaps.map(g => g.pointer),
         ...(!found.length && !uncertain ? topics.map(d => d.path + "/notice/topics") : [])]
     };
   });

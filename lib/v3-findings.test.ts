@@ -1,10 +1,13 @@
+import { analyticsResponseRowsV3 } from "./v3/analytics-evidence";
 import { agentMethodologyV3 } from "./v3/agent-methodology";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { findingsMarkdown, findingsV3, visitFindings, visitSentence } from "./v3/findings";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { prepareInspection } from "./v3/inspect";
+import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "./v3/comparison-presentation";
 import { readPublishedManifest, readAgentReport } from "./v3/agent-reports";
 import { runSblCli } from "./v3/cli";
 import { countProbeStatusV3 } from "./v3/count-format";
@@ -22,6 +25,26 @@ const path = `test-fixtures/v3/${id}.json`;
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const example = () => prepareInspection(JSON.parse(readFileSync(path,"utf8")));
 
+test("the summary distinguishes network comparisons from incomplete analytics totals", () => {
+  const report = example();
+  const describe = () => describeVisitComparisonsV3(report);
+  assert.doesNotMatch(describe().summary, /withheld/);
+  report.comparisonArms[0].probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
+  const one = describe();
+  assert.match(one.summary, /Network comparisons available · 2 of 2\. Analytics totals withheld in 1 of 2 available pairs/);
+  assert.match(one.rows[0].note, /Analytics comparison withheld/);
+  assert.doesNotMatch(one.rows[1].note, /Analytics comparison withheld/);
+  report.leadArm.probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
+  const both = describe();
+  assert.match(both.summary, /Analytics totals withheld in 2 of 2 available pairs/);
+  assert.ok(renderVisitComparisonsHtmlV3(both, s => s).includes(both.summary));
+  report.comparisons = report.comparisons.slice(0, 1);
+  assert.match(describe().summary, /Network comparisons available · 1 of 2\. Analytics totals withheld for this pair/);
+  report.comparisons = [];
+  assert.equal(describe().available, 0);
+  assert.doesNotMatch(describe().summary, /available pairs/);
+});
+
 test("partial analytics keeps only linked responses, separately for each arm", () => {
   const report = example();
   const arms = [report.leadArm, report.comparisonArms[0]];
@@ -29,10 +52,14 @@ test("partial analytics keeps only linked responses, separately for each arm", (
   const comparison = () => findingsV3(report).comparisons[0];
   // An older aggregate has several successful responses at the same host, including ordinary scripts.
   assert.doesNotMatch(comparison().analyticsGap!, /its 2xx response/);
+  const responseRows = () => findingsV3(report).visits.map(v => analyticsResponseRowsV3(v.analytics));
+  assert.ok(responseRows().every(rows => rows.size === 0));
   const links = arms.map(arm => arm.network.findIndex(row =>
     row.domain === arm.beacons[0].endpointHost && new URL(row.url).pathname === "/g/collect" && row.status === 200));
   report.provenance.scannerVersion = SCANNER_V3_VERSION;
   for (const [i,arm] of arms.entries()) arm.beacons[0].responseRequestId = arm.network[links[i]].id;
+  assert.deepEqual(responseRows().slice(0,2).map(rows => rows.get(0)), links);
+  assert.match(visitSentence(findingsV3(report).visits[0]), /At least .*matching request received a 2xx response/);
   const both = comparison();
   assert.equal(both.answer, null);
   assert.match(both.analyticsGap!, /its 2xx response were recorded in both visits/);
@@ -40,11 +67,23 @@ test("partial analytics keeps only linked responses, separately for each arm", (
   assert.ok(both.evidence.includes("/leadArm/network/" + links[0]));
   assert.ok(both.evidence.includes("/comparisonArms/0/network/" + links[1]));
   assert.ok(findingsMarkdown(report).join("\n").includes(both.analyticsGap!));
+  const exported = JSON.parse(JSON.stringify(toPublicScanReportV3(report)));
+  for (const view of ["json", "display", "seed"] as const) {
+    const copy = toPublicScanReportV3(exported, view);
+    assert.equal(copy.leadArm.beacons[0].responseRequestId, arms[0].network[links[0]].id);
+    assert.equal(copy.comparisonArms[0].beacons[0].responseRequestId, arms[1].network[links[1]].id);
+    assert.equal(findingsV3(copy).comparisons[0].analyticsGap, both.analyticsGap);
+  }
+  const print = renderReportV3PrintHtml(exported);
+  assert.match(print, /matching request received a 2xx response/);
+  assert.match(print, /its 2xx response were recorded in both visits/);
   const row = arms[1].network[links[1]];
   const original = structuredClone(row);
   for (const change of [{status:null}, {status:503}, {fromServiceWorker:true}, {method:"OPTIONS"},
     {shields:{...original.shields,blocked:true}}]) {
     Object.assign(row, original, change);
+    assert.equal(responseRows()[1].has(0), false);
+    assert.doesNotMatch(visitSentence(findingsV3(report).visits[1]), /2xx response/);
     const one = comparison();
     assert.equal(one.answer, null);
     assert.match(one.analyticsGap!, /its 2xx response were recorded in visit 1\./);

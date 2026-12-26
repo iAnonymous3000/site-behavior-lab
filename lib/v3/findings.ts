@@ -218,7 +218,9 @@ export function visitSentence(v: VisitFinding) {
   const tracking = v.tracked === null ? "Third-party tracking count unknown." :
     (v.trackingComplete ? "" : "At least ") + v.tracked + " third-party " +
     (v.tracked === 1 ? "request was" : "requests were") + " classified as tracking.";
-  return count + " " + tracking;
+  const response = n && !v.analytics.complete && v.analytics.groups.some(g => g.sameSite && g.responseExample)
+    ? " A matching request received a 2xx response." : "";
+  return count + response + " " + tracking;
 }
 
 /** Only authored text and numeric evidence pointers enter Markdown. */

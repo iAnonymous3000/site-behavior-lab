@@ -281,7 +281,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
     td, th { padding: 4px 2px; }
     td.num, th.num { white-space: normal; }
   }
-  .comparisons li { margin-bottom: 4px; }
+  .comparisons li { break-inside: avoid; margin-bottom: 4px; }
   caption { text-align: left; margin-bottom: 4px; }
   footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #d1d5db; font-size: 9px; color: #6b7280; }
 </style>

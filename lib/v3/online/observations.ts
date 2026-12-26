@@ -65,8 +65,8 @@ export function noticeCandidate(s: Sample) {
  * a general policy cannot fill a gap in a website-specific document. */
 export function noticeCoverage(rows: Sample[]) {
   const candidates = rows.filter(noticeCandidate);
-  const identified = candidates.filter(s => s.usable && s.visit?.notice?.identified);
-  const incomplete = candidates.some(s => !s.usable || !s.visit?.notice || s.visit.notice.truncated ||
+  const identified = candidates.filter(s => s.usable && s.visit?.notice?.identified && !s.visit.notice.scope);
+  const incomplete = candidates.some(s => !s.usable || !s.visit?.notice || s.visit.notice.truncated || s.visit.notice.scope ||
     (s.step.document === "web-notice" && !s.visit.notice.identified));
   return { candidates, identified, incomplete };
 }

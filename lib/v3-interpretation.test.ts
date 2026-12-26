@@ -115,6 +115,38 @@ test("scope exclusions win on either side of a statement and retain only safe ci
   assert.equal(probe?.passagesForReview?.[0].kind, "no-cookies");
 });
 
+test("a name in an example document cannot verify the site notice, even without a supported claim", () => {
+  const warning = "This is a sample statement for other organizations.";
+  for (const copy of [denial, "The training index includes Google Analytics.", "Other services."]) {
+    const file = policyStudy(warning + "\n\n" + copy);
+    file.profiles[0].visits[0].recipients.push({ site: "google-analytics.com", attempts: 1, responses: 1,
+      scripts: 1, posts: 0, firstResponse: 50, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+    const bytes = JSON.stringify(seal(file));
+    assert.ok(!bytes.includes(warning));
+    const bundle = openBundle(bytes);
+    const report = analyze(bundle);
+    assert.equal(report.source.noticeFound, false);
+    assert.deepEqual(report.source.statements, []);
+    assert.deepEqual(report.source.unmatched, []);
+    const check = report.study.checks.find(c => c.title === "Privacy notice")!;
+    assert.equal(check.status, "incomplete");
+    assert.match(check.reason, /D2.*block 1.*example/i);
+    const service = report.source.services[0];
+    assert.match(service.answer, /withheld/i);
+    if (copy.includes("Google Analytics")) {
+      assert.match(service.answer, /Name matched.*unverified document/);
+      assert.ok(service.pointers.some(p => p.includes("/review/names/")));
+    }
+    assert.ok(service.pointers.includes("/evidence/discovery/1/visit/notice/scope"));
+    const md = markdown(bundle, report);
+    assert.doesNotMatch(md, /Privacy notice identified|Name matched in the notice|No matching name/);
+    assert.ok(md.includes(check.reason) && md.includes(service.answer));
+    assert.ok(studyView(bundle, "cited").questions.some(q => q.pointers.includes("/evidence/discovery/1/visit/notice/scope")));
+    file.intent.version = EIGHTH_VERSION;
+    assert.throws(() => seal(file));
+  }
+});
+
 test("a stored quote alone cannot establish attribution or scope", () => {
   for (const identified of [true, false]) {
     const file = policyStudy(denial, identified);
@@ -128,6 +160,7 @@ test("a stored quote alone cannot establish attribution or scope", () => {
     assert.equal(held.statement.quote, denial);
     assert.equal(held.passage.sha256, file.discovery[1].visit.detail!.clauses[0].sha256);
     assert.match(markdown(bundle, report), /Withheld from comparison/);
+    if (identified) assert.match(report.coverage, /Notice page recorded · scope unverified/);
     assert.doesNotMatch(markdown(bundle, report), /block (undefined|null|0)\b/i);
     assert.equal(JSON.stringify(bundle), bytes);
   }

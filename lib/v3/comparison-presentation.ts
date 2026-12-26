@@ -87,7 +87,7 @@ export function describeVisitComparisonsV3(report: ScanReportV3) {
     const partial = delta?.beaconsDelta === null ?
       partialAnalyticsV3(first ??= analytics(report.leadArm), analytics(arm), index + 2).note : "";
     const note = !delta ? `Not compared (${reason})` : [
-      partial ? "Analytics comparison withheld. " + partial : "",
+      delta.beaconsDelta === null ? ("Analytics comparison withheld. " + partial).trimEnd() : "",
       delta.cookiesDelta === null ? cookieGap(report.leadArm, arm) : "",
       delta.entitiesWithheld ? "Service changes withheld because an alias check was incomplete." : ""
     ].filter(Boolean).join(" ");
@@ -98,9 +98,15 @@ export function describeVisitComparisonsV3(report: ScanReportV3) {
   const measured = visits.filter((visit) => visit.measured).length;
   const partial = visits.filter((visit) => visit.partial).length;
   const available = rows.filter((row) => row.delta).length;
+  // An available network delta says nothing about the completeness of
+  // analytics data. A reader may see this line without the individual visits.
+  const withheld = rows.filter(row => row.delta?.beaconsDelta === null).length;
   const summary = rows.length
     ? `${measured} of ${visits.length} visits measured${partial ? `, including ${partial} with partial network capture` : ""}. ` +
-      `${available} of ${rows.length} ${rows.length === 1 ? "comparison" : "comparisons"} available.`
+      (withheld
+        ? `Network comparisons available · ${available} of ${rows.length}. ` +
+          (available === 1 ? "Analytics totals withheld for this pair." : `Analytics totals withheld in ${withheld} of ${available} available pairs.`)
+        : `${available} of ${rows.length} ${rows.length === 1 ? "comparison" : "comparisons"} available.`)
     : measured ? "One visit measured." : "One visit recorded without a measurement.";
   const limits = "A single visit per condition cannot establish cause and effect. Page content and timing can vary between visits. " +
     "This comparison did not measure normal variation. Even a large difference cannot show whether the site honored a signal." +

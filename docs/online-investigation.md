@@ -348,6 +348,10 @@ absence and effects of a signal or choice require separate evidence.
 as well as nearby exceptions, including example statements and restricted
 audiences. It can recognize “We use Google Analytics to measure visits to
 this website.” A name elsewhere in the text cannot establish that claim.
+A document-wide warning also leaves the notice unverified when there
+is no supported sentence to quote. The report keeps the name match
+as a text observation and gives the block number and digest behind
+the warning. It does not retain the surrounding private text.
 The reader withholds a comparison if a recorded document date falls
 after the study start day in UTC. A date label alone cannot establish
 when the rule took effect. Check a separate copy for the author, version,

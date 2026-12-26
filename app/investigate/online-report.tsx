@@ -3,6 +3,7 @@
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { noticeWarning } from "@/lib/v3/online/notice";
 import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
@@ -217,6 +218,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
           {visit.detail && <p>Collapsed disclosures read without clicking · {visit.detail.disclosures}</p>}
           {visit.detail?.review?.linkedFrom && <p>Linked from D{visit.detail.review.linkedFrom} on the same origin.</p>}
           {visit.detail?.review?.date && <p>Document marked {visit.detail.review.date.label} {visit.detail.review.date.day}.</p>}
+          {visit.notice.scope && <p>{noticeWarning(visit.notice.scope)} Block SHA-256 · <code>{visit.notice.scope.sha256}</code></p>}
           <p>Topics · {visit.notice.topics.join(", ") || "None recognized"}{visit.notice.truncated && " · Text cut short"}</p>
           {visit.notice.identified && <p>{report.all[i].visit?.notice?.identified !== true ? "Earlier study. Verify the notice manually before comparing names." :
             visit.notice.mentioned === null ? "Name comparison unavailable" :

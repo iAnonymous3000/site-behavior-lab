@@ -1,5 +1,6 @@
 import type { Variant } from "../journey/plan";
 import { condition, DOCUMENT, supplementGaps, noticeCandidate, noticeCoverage, type Sample } from "./observations";
+import { noticeWarning } from "./notice";
 import { routesIncomplete } from "./collection";
 import { hasReview, ONLINE_VERSION, repeats } from "./protocol";
 import type { Case } from "./record";
@@ -15,7 +16,7 @@ export function pageName(s: Sample) {
     if (control === "radio") return "Cookie settings";
     if (control === "telemetry") return "Telemetry settings";
   }
-  if (noticeCandidate(s) && (!s.usable || !s.visit?.notice?.identified)) return "Possible privacy notice";
+  if (noticeCandidate(s) && (!s.usable || !s.visit?.notice?.identified || s.visit.notice.scope)) return "Possible privacy notice";
   return DOCUMENT[s.step.document];
 }
 
@@ -44,6 +45,7 @@ function noticeGap(file: Case, s: Sample) {
   if (!s.usable) return "The privacy notice check was incomplete at " + failedDiscovery(s) + ".";
   const text = s.visit?.notice;
   if (!text) return s.id + " · Page text was unavailable.";
+  if (text.scope) return s.id + " · " + noticeWarning(text.scope);
   if (text.truncated) return s.id + " · The document text was cut short.";
   if (file.discovery.some(d => d.visit.document === s.step.document && d.visit.notice?.identified)) {
     return s.id + " · This earlier study could identify a notice by address alone. Check the original document.";
@@ -77,7 +79,9 @@ export function coverage(file: Case, all: Sample[]) {
   else if (!notices.length || issues) {
     const gaps = candidates.filter(s => !notices.includes(s) || s.visit!.notice!.truncated);
     notice = add("Privacy notice", "incomplete", gaps.map(s => noticeGap(file, s)).join(" "), candidates);
-  } else notice = add("Privacy notice", "single", notices.length + " identified. Only supported statements can be compared.", notices);
+  } else notice = add("Privacy notice", "single", file.intent.version === ONLINE_VERSION
+    ? notices.length + " identified. Only supported statements can be compared."
+    : "Earlier study. Check the scope of the recorded text before relying on it.", notices);
   if (hasReview(file.intent.version)) {
     const unread = supplementGaps(discovery, file.intent.version === ONLINE_VERSION);
     for (const kind of ["vendors", "cookie-notice"] as const) {
@@ -85,7 +89,7 @@ export function coverage(file: Case, all: Sample[]) {
       const links = discovery.filter(s => s.visit?.detail?.review?.links.includes(kind));
       if (pages.length) {
         const gap = unread.filter(g => g.role === kind);
-        const valid = pages.every(s => s.usable && s.visit?.notice?.identified && !s.visit.notice.truncated);
+        const valid = pages.every(s => s.usable && s.visit?.notice?.identified && !s.visit.notice.truncated && !s.visit.notice.scope);
         add("Linked " + DOCUMENT[kind].toLowerCase(), valid && !gap.length ? "single" : "incomplete",
           [valid ? "Read separately from the main notice." : "This supplement could not be fully verified.",
             ...gap.map(g => g.reason)].join(" "), [...pages, ...gap.map(g => g.sample)]);

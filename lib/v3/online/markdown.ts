@@ -1,3 +1,4 @@
+import { noticeWarning } from "./notice";
 import { controlName } from "./record";
 import { channelCounts, requestSummary } from "./activity";
 import { routesIncomplete } from "./collection";
@@ -95,10 +96,11 @@ export function markdown(bundle: Bundle, result: Analysis) {
     const review = visit.detail?.review;
     if (review?.linkedFrom) lines.push("  - Linked from D" + review.linkedFrom);
     if (review?.date) lines.push("  - Document marked " + review.date.label + " " + review.date.day);
+    if (visit.notice?.scope) lines.push("  - " + noticeWarning(visit.notice.scope) + " Block SHA-256 · `" + visit.notice.scope.sha256 + "`");
     if (visit.notice) lines.push("  - Normalized text SHA-256 · `" + visit.notice.sha256 + "`" +
       (visit.notice.truncated ? " · truncated" : "") + (visit.detail ? " · " + visit.detail.disclosures + " collapsed disclosures read" : ""));
   }
-  if (result.source.mentioned.length) lines.push("", "Catalog names in inspected notices · " + result.source.mentioned.join(", "));
+  if (result.source.mentioned.length) lines.push("", "Catalog names in inspected documents · " + result.source.mentioned.join(", "));
   if (result.source.services.length) {
     lines.push("", "### Names in the documents and default homepage responses", "",
       "A catalog match can be an alias, an example or an exclusion. A missing match cannot establish that a disclosure was omitted.", "");

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { analyticsResponseRowsV3 } from "@/lib/v3/analytics-evidence";
 import { BEACON_LIMIT, findingsV3, visitSentence, type VisitFinding } from "@/lib/v3/findings";
 import { PolicyVerification } from "@/app/_components/v3/PolicyVerification";
 import { RequestBreakdown } from "@/app/_components/v3/RequestBreakdown";
@@ -35,6 +36,7 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
   const reading = policyReading(arm);
   const timing = timingDescription(arm, visit ? report.leadArm : undefined);
   const groups = v.analytics.groups;
+  const responses = useMemo(() => analyticsResponseRowsV3(v.analytics), [v.analytics]);
   const hosts = useMemo(() => new Set(arm.network.map(r => r.domain)), [arm]);
   return <section className={s.findings} aria-label="Privacy findings">
     <div className={s.kicker}>What did this visit reveal?</div>
@@ -58,6 +60,7 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
     {!!groups.length && <div className={s.collectors}>
       {groups.map(group => {
         const b = arm.beacons[group.index];
+        const response = responses.get(group.index);
         return <div key={group.index} className={s.collector}>
           <div>
             <div><strong><bdi>{label(b.endpointHost)}</bdi></strong> · {group.sameSite ? "Same site" : "Third party"} · {group.ga4 ? "GA4 pattern" : label(b.product || b.format)}</div>
@@ -70,6 +73,8 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
             {group.analyticsStorage.length > 0 &&
               <div>Analytics storage signal · {group.analyticsStorage.join(" and ")}</div>}
           </div>
+          {response !== undefined && <button type="button" onClick={() => openRequest(response)}>
+            View 2xx response · row {response + 1}</button>}
           {hosts.has(b.endpointHost) && <button type="button" onClick={() => openHost(b.endpointHost)}>
             Inspect host<span className={s.srOnly}> {label(b.endpointHost)}</span> →</button>}
         </div>;

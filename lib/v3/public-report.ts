@@ -135,6 +135,7 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
     consentModeSignals: olderScanner ? [] : b.consentModeSignals,
     identifierCategories: b.identifierCategories,
     requests: b.requests,
+    ...(Number.isSafeInteger(b.responseRequestId) && { responseRequestId: b.responseRequestId }),
     complete: b.complete
   }));
   // The scanner labels by consent only the lead arm and the two consent

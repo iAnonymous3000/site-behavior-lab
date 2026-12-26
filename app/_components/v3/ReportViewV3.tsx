@@ -21,6 +21,7 @@ import {
   describeConsentEvidenceV3, rejectControlLabelV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
   FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyReading, printPolicyEvidence
 } from "@/lib/v3/report-evidence";
+import { analyticsResponseRowsV3 } from "@/lib/v3/analytics-evidence";
 import { BEACON_LIMIT, PARTY_SCOPE, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
 import {
   evidenceHash, findingDestination, readEvidenceHash, tabForSection, type EvidenceSection, type EvidenceTab
@@ -207,6 +208,7 @@ export function ReportViewV3({
   const stageLabel = (name: ScanPhaseName) => stageLabelV3(name, activeArm);
   const privacy = useMemo(() => findingsV3(report), [report]);
   const observation = privacy.visits[activeArmIndex];
+  const responses = useMemo(() => analyticsResponseRowsV3(observation.analytics), [observation.analytics]);
   const s = activeArm.summary;
   const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
   const network = armCountDisplayV3(activeArm, "network");
@@ -510,6 +512,13 @@ export function ReportViewV3({
         {expanded && <ul>{more.map(value => <li key={value}>{value}</li>)}</ul>}
       </td>
     );
+  }
+
+  function openRequest(index: number) {
+    if (activeTab !== "requests") selectTab("requests");
+    clearRequestFilters();
+    setReqPage(Math.floor(index / PAGE_SIZE) + 1);
+    setArrival({ id: "v3-log-row-" + index });
   }
 
   function clearRequestFilters() {
@@ -1386,11 +1395,7 @@ export function ReportViewV3({
                 <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
               )}
             </p>
-            <RequestBreakdown arm={activeArm} counts={observation.requestBreakdown} openRequest={index => {
-              clearRequestFilters();
-              setReqPage(Math.floor(index / PAGE_SIZE) + 1);
-              setArrival({ id: "v3-log-row-" + index });
-            }} />
+            <RequestBreakdown arm={activeArm} counts={observation.requestBreakdown} openRequest={openRequest} />
             {!!activeArm.probes.network.preconnectionFailures && (
               <p>{activeArm.probes.network.preconnectionFailures} attempted requests failed before connection and are excluded from the log.</p>
             )}
@@ -1661,13 +1666,17 @@ export function ReportViewV3({
                     const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
                     const empty = b.complete ? "none" : "Not fully read";
                     const names = beaconDisplayNamesV3(b);
+                    const response = responses.get(i);
                     return (
                       <tr key={`${b.platform}-${b.endpointHost}-${i}`}>
                         <td>
                           <strong>{names.platform}</strong>
                           <div style={{ color: "var(--a-slate)" }}>{names.product}</div>
                         </td>
-                        <td className={styles.mono}>{b.endpointHost}</td>
+                        <td className={styles.mono}>{b.endpointHost}
+                          {response !== undefined && <div><button type="button" className={reportStyles.tool}
+                            onClick={() => openRequest(response)}>View 2xx response · row {response + 1}</button></div>}
+                        </td>
                         <td>
                           {(() => {
                             const mode = beaconEndpointModeLabelV3(b);

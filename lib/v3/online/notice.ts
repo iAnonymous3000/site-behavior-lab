@@ -111,7 +111,8 @@ const scopeReasons = {
   competing: "Other language in the document may change how this sentence should be read."
 };
 type Reason = keyof typeof scopeReasons;
-const anchor = object({ block: number(1, 120065), sha256: text(/^[a-f0-9]{64}$/) });
+const blockFields = { block: number(1, 120065), sha256: text(/^[a-f0-9]{64}$/) };
+const anchor = object(blockFields);
 const held = object({ statement: readQuote, passage: anchor, context: anchor,
   reason: oneOf(...Object.keys(scopeReasons) as Reason[]) });
 export const explainScope = (reason: Reason) => scopeReasons[reason];
@@ -160,7 +161,10 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
     if (!reason && !eligible.some(s => s.kind === statement.kind)) reason = "competing";
     if (reason) withheld.push({ statement, reason, passage: point(block), context: point(context) });
   }
-  return withheld;
+  // Keep a document-wide warning even if the page only lists names.
+  // A title and a name match cannot establish whose policy it is.
+  const scope = limit < 0 ? null : { ...point(limit), reason: documentQualifier(lines[limit])! } as const;
+  return { withheld, scope };
 }
 
 const noticeFields = {
@@ -169,9 +173,20 @@ const noticeFields = {
   mentioned: optional(list(oneOf(...services), services.length)), identified: bool
 };
 const priorNotice = object(noticeFields);
-const scopedNotice = object({ ...noticeFields, withheld: list(held, CLAIM_LIMIT) });
-export type Notice = ReturnType<typeof priorNotice> & { withheld?: ReturnType<typeof held>[] };
+const scopedFields = { ...noticeFields, withheld: list(held, CLAIM_LIMIT) };
+const scopedNotice = object(scopedFields);
+const limitedNotice = object({ ...scopedFields, scope: object({
+  ...blockFields, reason: oneOf("example", "region", "exception")
+}) });
+export type Notice = ReturnType<typeof priorNotice> & {
+  withheld?: ReturnType<typeof held>[];
+  scope?: ReturnType<typeof limitedNotice>["scope"];
+};
+export function noticeWarning(scope: NonNullable<Notice["scope"]>) {
+  return "Check block " + scope.block + ". " + explainScope(scope.reason);
+}
 export function readNotice(value: unknown): Notice {
+  if (value && typeof value === "object" && Object.hasOwn(value, "scope")) return limitedNotice(value);
   return value && typeof value === "object" && Object.hasOwn(value, "withheld") ? scopedNotice(value) : priorNotice(value);
 }
 
@@ -215,8 +230,9 @@ export function inspectNotice(body: string, truncated: boolean, identified = fal
   const current = extra?.current ?? !!extra?.scope;
   const candidates = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
     extra?.detail.review?.contexts !== undefined, !!extra?.scope, current);
-  const withheld = extra?.scope && identified && !truncated ? scopedStatements(source, extra.domain, candidates, current) : [];
-  const statements = candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
+  const { withheld, scope } = extra?.scope && identified && !truncated ?
+    scopedStatements(source, extra.domain, candidates, current) : { withheld: [], scope: null };
+  const statements = scope ? [] : candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
   if (extra) {
     if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;
     extra.detail.disclosures = blocks.length;
@@ -235,7 +251,7 @@ export function inspectNotice(body: string, truncated: boolean, identified = fal
     text: source, url: "", observedEntities: services
   })?.mentionedEntities ?? null;
   return {
-    identified, mentioned, ...(withheld.length && { withheld }),
+    identified, mentioned, ...((withheld.length || scope) && { withheld }), ...(scope && { scope }),
     sha256: hash(source), truncated,
     topics: (Object.keys(topics) as (keyof typeof topics)[]).filter(k => topics[k].test(source)), statements
   };

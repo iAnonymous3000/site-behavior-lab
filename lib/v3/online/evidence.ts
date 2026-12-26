@@ -140,15 +140,20 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
       distinct(visit.notice.mentioned);
     }
     if (!hasContextRequests(version)) check(!visit.notice.statements.some(s => eighthKinds.includes(s.kind)));
-    const { withheld } = visit.notice;
+    const { withheld, scope } = visit.notice;
+    if (scope) check(version === ONLINE_VERSION && !visit.notice.statements.length && withheld !== undefined);
     if (version !== ONLINE_VERSION) {
       check(!visit.notice.statements.some(s => analyticsPurpose.test(s.quote)) &&
         !withheld?.some(w => analyticsPurpose.test(w.statement.quote)));
     }
     distinct([...visit.notice.statements.map(p => p.kind), ...(withheld ?? []).map(h => h.statement.kind)]);
     if (withheld) {
-      check(hasContextRequests(version) && visit.notice.identified && !visit.notice.truncated && !!withheld.length);
+      check(hasContextRequests(version) && visit.notice.identified && !visit.notice.truncated && (!!withheld.length || !!scope));
       const blocks = new Map(visit.detail?.review?.names.map(h => [h.block, h.sha256]));
+      if (scope) {
+        check(!blocks.has(scope.block) || blocks.get(scope.block) === scope.sha256);
+        blocks.set(scope.block, scope.sha256);
+      }
       for (const item of withheld) {
         check(subjectMatches(item.statement.quote, partyKey(site)));
         check(version === ONLINE_VERSION || item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);

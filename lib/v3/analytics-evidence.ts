@@ -70,6 +70,17 @@ export function analyticsEvidenceV3(arm: ScanArmV3, domain: string, path: string
 
 type Reading = ReturnType<typeof analyticsEvidenceV3>;
 
+/** Translate only this reader's own evidence pointers into table positions.
+ * A request ID can skip numbers and is never a row index. */
+export function analyticsResponseRowsV3(reading: Reading) {
+  const rows = new Map<number, number>();
+  for (const group of reading.groups) {
+    const ref = group.responseExample;
+    if (ref) rows.set(group.index, Number(ref.slice(ref.lastIndexOf("/") + 1)));
+  }
+  return rows;
+}
+
 /** A direct observation survives an incomplete comparison. No host-only
  * join, assumption about the other visit or assertion of complete counts. */
 export function partialAnalyticsV3(a: Reading, b: Reading, visit: number) {

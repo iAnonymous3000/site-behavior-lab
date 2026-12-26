@@ -34,6 +34,7 @@ import {
 import { filterStaticCorpusSnapshotV3, staticCorpusStatsV3, type StaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "./v3/pdf-renderer-version";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import {
@@ -3465,7 +3466,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "680f296328adb4bf6129a7ab5ffce9fbc24138b88c30aeae5c2597ce9c7040e2",
     v30: "680f296328adb4bf6129a7ab5ffce9fbc24138b88c30aeae5c2597ce9c7040e2",
     v31: "654472fffa8b091dc0a16482aa20a932864217c0d815984644ead32d9ae4cdee",
-    v32: "2193911cc7de646ed3115033d0881c5d870b5c5f26139178a1483e9296fc1383"
+    v32: "2193911cc7de646ed3115033d0881c5d870b5c5f26139178a1483e9296fc1383",
+    v33: "5f3fa4b270d3da87da5c222de8c29a4ce1aa89de4049629504a5a8c24647905e"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3496,7 +3498,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "67d35ffc169fa17f0e531902efde36491a34b996ae125292e509416294b58df8",
     v30: "67d35ffc169fa17f0e531902efde36491a34b996ae125292e509416294b58df8",
     v31: "3fd626ade40e65fc15d1c71a7254593759b7298a716e0b00c218d66ce61e7738",
-    v32: "cb45ec5a0739c782d1dc340f9ac2121c853220a63abefa5570e4bc5efecda1eb"
+    v32: "cb45ec5a0739c782d1dc340f9ac2121c853220a63abefa5570e4bc5efecda1eb",
+    v33: "091f15d34d414e3ed16b21fc82614619b2b009167fee2304c685a1d5e2e322b7"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3525,7 +3528,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "0d24952c4aaef83dc8d2d95fae59ae3b8cf4be8cb8352e35eac47817cff4cd33",
     v30: "0d24952c4aaef83dc8d2d95fae59ae3b8cf4be8cb8352e35eac47817cff4cd33",
     v31: "a378dbc53cd9a7a3e1220294a90d5a3499ee0c7b0804f46d26613736663e8b5d",
-    v32: "145d7e681183858c8a45245eba6e16194bdf28b469677d647a1b4a7a884ada17"
+    v32: "145d7e681183858c8a45245eba6e16194bdf28b469677d647a1b4a7a884ada17",
+    v33: "7f131d6eec608128099200eab9f04c7a85532a4ee00aa489a3d9c3e2b95e8225"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
@@ -3549,7 +3553,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "4c85e67ba279c2cd1d4c392359194eb98204e95a6ae5fb3dd65f03304dbad957",
     v30: "4c85e67ba279c2cd1d4c392359194eb98204e95a6ae5fb3dd65f03304dbad957",
     v31: "d441f9be5e830134ac5017abf9858dea9ae916605c8a4af47c4885ff58c19c2e",
-    v32: "56e8a80a0740a0490a672d7ca9b0e0bd480cf10c0d3169916b2d605beef62dc4"
+    v32: "56e8a80a0740a0490a672d7ca9b0e0bd480cf10c0d3169916b2d605beef62dc4",
+    v33: "2a92752c94776b954c0cc68dd1d823914d56f9e946d93e719c0873f48ef86ef4"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
@@ -3572,7 +3577,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "c1e6721dd42f769b10ab01c81d161bc7232c5803a97becc93bf48ffa269ac735",
     v30: "c1e6721dd42f769b10ab01c81d161bc7232c5803a97becc93bf48ffa269ac735",
     v31: "19bd46139fc796fdbc1a446827df0568d4ccd09e06917d1560229a71c1ba55b9",
-    v32: "c36e152f2c7b9f7e4efa93c823752895f9be7de9dac3c0624dfce1dfeff87c7f"
+    v32: "c36e152f2c7b9f7e4efa93c823752895f9be7de9dac3c0624dfce1dfeff87c7f",
+    v33: "b09c058027de012a99dcffac3683e13882e50446542089ec229fdaebcab66c50"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3599,7 +3605,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "4afaa889668fc8522eb14e8334be88919c69528eae5d17e6df568768d2448077",
     v30: "4afaa889668fc8522eb14e8334be88919c69528eae5d17e6df568768d2448077",
     v31: "a88a750784f60f920ede944ca5965279fbf24989a51fcd2084a47b1c951f8938",
-    v32: "3ae69254958ea6cd34150f33e6bebbd51824005d29956fac9105bef437f7667f"
+    v32: "3ae69254958ea6cd34150f33e6bebbd51824005d29956fac9105bef437f7667f",
+    v33: "330522e50e20846115f99f58f4d4925a17fd71247f7691baa8bbcecadb339051"
   };
   const PINNED_DISABLED_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v17: "aa7402012822d05b49e88a717d05e5eaadf0a9905a6ab0c2b06350c30a1950aa",
@@ -3617,7 +3624,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
     v30: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
     v31: "4e1f4fd053688a1b69f687afbdbc0df3cc72dd13bb7529296b297631b6d8412c",
-    v32: "193c982c71ecfe361d0f95dce882c41e4175673277258b8fae0e3b3942495cdb"
+    v32: "193c982c71ecfe361d0f95dce882c41e4175673277258b8fae0e3b3942495cdb",
+    v33: "8c58c3559ac26aa7b5ac7c59cb9efcd1b27552a9bb986c135522760e5229e675"
   };
   const PINNED_EVENT_LIMIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v18: "180551c163978ef98c829cbb9578fff9c3c7e8165a446e52decbbcfe4847803b",
@@ -3634,7 +3642,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
     v30: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
     v31: "33f374e484860957cf90ff0bd2bbef40781c3ebc50adbba4a708747d21a088a3",
-    v32: "5a34829a5f051b29ae9aa19bb3e867b40cec58944162143d5ca3ea725a113621"
+    v32: "5a34829a5f051b29ae9aa19bb3e867b40cec58944162143d5ca3ea725a113621",
+    v33: "546a6ee7e9bc119aa829562ec3709199c8f58e5abdcff9ef67a3369f7aced8e8"
   };
   const PINNED_POLICY_PDF_HTML_BY_VERSION: Record<string, string> = {
     v25: "c6e76d0bc58dce3ba44f0e3bcc847acfad648ac381216dc06c981ba08292d4df",
@@ -3644,12 +3653,14 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v29: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
     v30: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
     v31: "1d70a383bbdf5b8ad87abb7601ea51e5b5bddee0c15df309324dc53a15dfdd0c",
-    v32: "bf4d3232d9480168f2f147c1c2cff7a31edb303128f5c3a17370def97a53f2c8"
+    v32: "bf4d3232d9480168f2f147c1c2cff7a31edb303128f5c3a17370def97a53f2c8",
+    v33: "369acf9b883834e9fc203a5efcd1ca82d26af0350b4705c7764f1e2e84843cb6"
   };
   const PINNED_PIXEL_PDF_HTML_BY_VERSION: Record<string, string> = {
     v30: "d8b8a599faf08125c9e2d660f1c6b7f0ce73623c8b1fc86d7b2f8a4a03af697d",
     v31: "5695babcee2a00bbf03d9f0643b900bbd6bcac3f2bc2fc2bbcfcafe04ec96596",
-    v32: "5acaa62939b891dd8bd9c2b375f8cbf3c08515ec2aa270bd6bdaa7b1a03bd5ff"
+    v32: "5acaa62939b891dd8bd9c2b375f8cbf3c08515ec2aa270bd6bdaa7b1a03bd5ff",
+    v33: "e4438c4d03f42d22b89fab417d368ae8314aea96966a661bfad28df607a870a9"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -7355,6 +7366,23 @@ test("phase waterfall labels the active-input phase as 4. Typing Test", async ()
 
 // Only the selected tab's panel is rendered, so a tab may name a panel in
 // aria-controls only when that panel is in the markup.
+test("both readers offer the linked response row, never the raw id or another response at the host", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const row = arm.network[1];
+  row.id = 93;
+  arm.beacons = summarizeBeaconEventsV3([{ url: row.url + "?v=2&en=page_view",
+    method: row.method, phase: row.phase, thirdParty: row.thirdParty, responseRequestId: row.id }]);
+  assert.equal(arm.beacons.length, 1);
+  const render = () => [
+    renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "beacons" }),
+    renderTsxComponent("app/investigate/findings.tsx", "Findings", { report, visit: 0, root: "" })
+  ];
+  for (const html of render()) assert.ok(html.replaceAll("<!-- -->", "").includes("View 2xx response · row 2</button>"));
+  delete arm.beacons[0].responseRequestId;
+  for (const html of render()) assert.ok(!html.includes("View 2xx response"));
+});
+
 for (const tab of ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const) {
   test(`report evidence tabs with ${tab} selected name only panels that are rendered`, () => {
     const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
