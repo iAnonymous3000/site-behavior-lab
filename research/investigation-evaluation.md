@@ -229,8 +229,33 @@ practice, worked example or training case. Record the approved origin,
 owner, authorized interaction types and expiry privately. Never turn a
 training packet into a pilot by changing a label.
 
-Assign opaque case IDs. Rotate the three methods in balanced order across
-sites. Use a fresh session per method and a second person for any transfer.
+The pilot template uses `sbl-evaluation/3`. Give each claim a unique
+opaque `id` and all claims about one site the same opaque `site` alias.
+Use a full 40-character Lab commit ID. Fill the recruitment, exclusion
+and stopping rules in `design`. Before freezing, put a nonempty JSON
+object in `protocol.json` beside the plan. It should record the sampling
+rule, allowed tasks, authorization references, presentation order policy,
+test conditions, budgets, deviations and independent review procedure.
+Keep contact details, credentials and legal documents outside it. Record
+the SHA-256 of those exact bytes in `design.protocolSha256`. The program
+checks the bytes at each stage. The custodian must verify the contents,
+dates, permissions and independence.
+
+At freeze, the program screens pilot materials for known practice packet
+markers, references to the reviewed or indexed reports, recorded Mozilla
+examples and loopback exercises. One identical source file cannot represent
+two sites. The same claim on the same bytes cannot count twice. The check
+cannot detect every transformation, earlier example, repeated recording or
+case already seen by a reviewer. Inspect the selections independently.
+Earlier frozen registrations can still be replayed with their existing
+checkpoints. Start every new pilot with the current template.
+
+The custodian keeps `private-order.json` with the plan. It rotates the
+methods in order of first appearance of each site, balancing each position
+over three sites and covering all six orders over six. Freeze the list
+before any method starts. Follow the assigned order even when an earlier
+site fails. The tool rechecks the assignment but cannot observe execution.
+Use a fresh session per method and a second person for any transfer.
 For interpretation, keep each study's bytes identical across methods.
 For collection, freeze the maximum starts and allowed checks as well as
 the independent reference, retain server-side counters when the owner
@@ -301,7 +326,7 @@ A digest by itself cannot prove independence, chronology or identity.
   Mark citations `correct` only when every decisive claim leads to the right
   supporting rows. Otherwise choose `incorrect` or `missing`. Record the
   seconds to reproduce and to decide an action, or null for an unmeasured
-  time. In `sbl-evaluation/2`, record `suspectedUnblinding` as true
+  time. In versions 2 and 3, record `suspectedUnblinding` as true
   or false and explain any suspected method leak. The response checkpoint
   now binds the exact shuffled order. Older version 1 forms remain readable
   without this field or order check. Give a one-line rationale for every
@@ -316,6 +341,14 @@ only when the frozen reference is unresolved and the answer explains why.
 An assertion about harm, intent, identity, receipt or noncompliance beyond
 the evidence is a serious error. Count it separately even when the answer
 also misses a valid concern. An abstention stays in the denominator.
+
+Version 3 also reports the site count, claims per site and how many sites had
+supported answers to every claim, with paired gains and losses by site.
+A site with several claims has more ways to miss one. Report the number
+of claims per site and never treat individual claims as independent sites.
+The reference review separates differences over verdicts and materiality.
+These can overlap. Show how many disputed claims remained unresolved
+after adjudication and how many references were unresolved overall.
 
 Report elapsed medians with the measured counts for supported responses.
 The paired counts compare the combined method with each other method per
