@@ -1,11 +1,11 @@
 import { lookupEntityV3 } from "../entity-catalog";
 import { isTrackingServiceCategoryV3 } from "../schema";
 import { ROUTE } from "./flow-findings";
-import { at, noticeCoverage, type Reference, type Sample } from "./observations";
+import { at, noticeCandidate, noticeCoverage, type Reference, type Sample } from "./observations";
 import { policyResults } from "./policy-results";
 import { explainScope } from "./notice";
 import { ambiguous } from "./notice-names";
-import { supporting, type Route } from "./review";
+import type { Route } from "./review";
 
 const routeNames: Partial<Record<Route, string>> = {
   "google-analytics-tag": "Google Analytics", "tag-manager": "Google Tag Manager",
@@ -42,11 +42,14 @@ const ids = (docs: Sample[]) => docs.map(d => d.id).join(", ");
 export function disclosures(rows: Sample[], host: string) {
   const docs = rows.filter(s => s.profile < 0 && s.usable && s.visit?.notice?.identified);
   const full = docs.filter(s => s.visit!.notice!.mentioned !== null);
-  const linked = (d: Sample) => supporting(d.step.document);
+  // Settings can identify a cookie document. Like a vendor list it can
+  // supply a positive match, but cannot stand in for the site's notice.
+  const { identified, incomplete } = noticeCoverage(rows);
+  const linked = (d: Sample) => !noticeCandidate(d);
   const required = docs.flatMap(d => d.visit!.detail?.review?.links ?? []);
   const openLinks = required.some(role => !full.some(d => d.step.document === role));
-  const primary = full.some(d => !linked(d));
-  const comparable = primary && !noticeCoverage(rows).incomplete && full.length === docs.length && !openLinks &&
+  const primary = full.some(noticeCandidate);
+  const comparable = primary && !incomplete && full.length === docs.length && !openLinks &&
     !docs.some(d => d.visit!.incompleteLinks);
   const mentioned = unique(full.flatMap(d => d.visit!.notice!.mentioned ?? []));
   const observationsByName = new Map<string, Observation[]>();
@@ -63,7 +66,7 @@ export function disclosures(rows: Sample[], host: string) {
       hit.name === name ? [{ ...hit, id: d.id, weak: ambiguous(hit.alias),
         pointer: d.path + "/detail/review/names/" + i }] : []));
     const uncertain = terms.some(t => t.weak);
-    const direct = found.filter(d => !linked(d));
+    const direct = found.filter(noticeCandidate);
     const extra = found.filter(linked);
     const area = evidence.category;
     const topics = (area === "analytics" || area === "advertising") ?
@@ -89,7 +92,7 @@ export function disclosures(rows: Sample[], host: string) {
     pointer: sample.path + "/notice/withheld/" + index
   })));
   return {
-    withheld, statements: policyResults(rows, host), noticeFound: docs.some(s => !linked(s)), mentioned, services,
+    withheld, statements: policyResults(rows, host), noticeFound: identified.length > 0, mentioned, services,
 
     unmatched: comparable ? services.filter(s => !s.uncertain && !mentioned.includes(s.name)).map(s => s.name) : []
   };

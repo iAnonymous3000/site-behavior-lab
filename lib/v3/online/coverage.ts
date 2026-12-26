@@ -1,5 +1,5 @@
 import type { Variant } from "../journey/plan";
-import { condition, DOCUMENT, noticeCoverage, type Sample } from "./observations";
+import { condition, DOCUMENT, noticeCandidate, noticeCoverage, type Sample } from "./observations";
 import { routesIncomplete } from "./collection";
 import { hasReview, repeats } from "./protocol";
 import type { Case } from "./record";
@@ -15,6 +15,7 @@ export function pageName(s: Sample) {
     if (control === "radio") return "Cookie settings";
     if (control === "telemetry") return "Telemetry settings";
   }
+  if (noticeCandidate(s) && (!s.usable || !s.visit?.notice?.identified)) return "Possible privacy notice";
   return DOCUMENT[s.step.document];
 }
 
@@ -39,31 +40,44 @@ function failedDiscovery(s: Sample) {
   return s.id + " (" + reason + ")";
 }
 
+function noticeGap(file: Case, s: Sample) {
+  if (!s.usable) return "The privacy notice check was incomplete at " + failedDiscovery(s) + ".";
+  const text = s.visit?.notice;
+  if (!text) return s.id + " · Page text was unavailable.";
+  if (text.truncated) return s.id + " · The document text was cut short.";
+  if (file.discovery.some(d => d.visit.document === s.step.document && d.visit.notice?.identified)) {
+    return s.id + " · This earlier study could identify a notice by address alone. Check the original document.";
+  }
+  return s.id + " · The scanner checked the page text but could not confirm this was the site's privacy notice.";
+}
+
 export function coverage(file: Case, all: Sample[]) {
   const discovery = all.filter(s => s.profile < 0);
   const experiments = all.filter(s => s.profile >= 0 && !s.diagnostic);
   const diagnostics = all.filter(s => s.diagnostic);
   const { settings, optOut } = chooseControls(file.discovery);
   const checks: CoverageCheck[] = [];
-  const add = (title: string, status: CheckStatus, reason: string, samples: Sample[]) =>
-    checks.push({ title, status, reason, samples });
+  const add = (title: string, status: CheckStatus, reason: string, samples: Sample[]) => {
+    const item = { title, status, reason, samples };
+    checks.push(item);
+    return item;
+  };
   const partial = all.filter(s => s.visit?.beacons.some(b => !b.complete));
   if (partial.length) add("Beacon fields", "incomplete",
     "Some fields could not be read. Check each beacon's completeness before interpreting an empty field list.", partial);
   const stopped = file.stop !== "complete";
   const noDesign = !experiments.length;
   const truncated = discovery.some(s => s.visit!.incompleteLinks);
-  const unavailable = (title: string) => add(title, stopped ? "not reached" : truncated ? "untested" : "unsupported",
-    stopped ? "The study stopped before coverage could be established." :
-    truncated ? "Link discovery was limited. No eligible match in the inspected links." : "No eligible match in the inspected links.", discovery);
+  const unavailable = (title: string, context = "") => add(title, stopped ? "not reached" : truncated ? "untested" : "unsupported",
+    context + (stopped ? "The study stopped before coverage could be established." :
+    truncated ? "Link discovery was limited. No eligible match in the inspected links." : "No eligible match in the inspected links."), discovery);
   const { candidates, identified: notices, incomplete: issues } = noticeCoverage(discovery);
-  if (candidates.length && !notices.length) {
-    add("Privacy notice", "incomplete", "A candidate page was visited but the privacy notice could not be confirmed. Check the original document.", candidates);
-  } else if (!notices.length) unavailable("Privacy notice");
-  else {
-    add("Privacy notice", issues ? "incomplete" : "single",
-      notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), issues ? candidates : notices);
-  }
+  let notice: CoverageCheck;
+  if (!candidates.length) notice = unavailable("Privacy notice", "No separate privacy notice was confirmed. ");
+  else if (!notices.length || issues) {
+    const gaps = candidates.filter(s => !notices.includes(s) || s.visit!.notice!.truncated);
+    notice = add("Privacy notice", "incomplete", gaps.map(s => noticeGap(file, s)).join(" "), candidates);
+  } else notice = add("Privacy notice", "single", notices.length + " identified. Only supported statements can be compared.", notices);
   if (hasReview(file.intent.version)) {
     for (const kind of ["vendors", "cookie-notice"] as const) {
       const pages = discovery.filter(s => s.step.document === kind);
@@ -139,5 +153,5 @@ export function coverage(file: Case, all: Sample[]) {
     untested.length === 1 ? untested[0].title + ". " + untested[0].reason :
     untested.length <= 4 ? untested.map(c => c.title).join(", ") :
     untested.length + " checks, including " + untested.slice(0, 3).map(c => c.title).join(", ") + ".";
-  return { checks, untested, omissions, line, gaps, truncated, repeat: repeats(file.intent) };
+  return { checks, notice, untested, omissions, line, gaps, truncated, repeat: repeats(file.intent) };
 }

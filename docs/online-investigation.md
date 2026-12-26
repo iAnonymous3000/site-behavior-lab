@@ -457,6 +457,11 @@ Compare the proposed promise with the right observation.
   A directory is a lead. An unverified website notice leaves the name
   check incomplete even if the general policy was readable. A linked
   vendor list alone cannot establish which privacy notice applies.
+  The same applies to a cookie document reached through settings. It
+  can name a service, but by itself cannot support a missing-name result.
+  When the reader cannot confirm a notice, check the discovery visits
+  under **What the site said**. A page can respond and yield text even
+  when the scanner cannot identify that text as the site's notice.
   Version 6 also requires the browser to report a complete document at
   the time of reading. A script can still change its text later. When
   reopening versions 1 through 5, the viewer treats primary notice

@@ -117,7 +117,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
   for (const d of result.source.statements) {
     lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
       (d.context ? " · inferred topic · " + d.context.section + " · " + d.context.location + " · passage SHA-256 `" + d.context.sha256 + "`" : ""),
-      "", "Statement · `" + d.pointer + "`" + (d.identified ? "" : " · outside an identified notice"),
+      "", "Statement · `" + d.pointer + "` · " + (d.identified ? result.page(d.sample) : "outside an identified notice"),
       "", (d.review ? "Review in context. " : "") + d.answer, "", d.limit, "", "Follow up · " + d.next, "");
     evidenceFor({ refs: d.observations });
     const ids = d.observations.flatMap(r => r.sample.visit ? [r.sample.id] : []);

@@ -44,10 +44,14 @@ export type Sample = {
 export type Reference = { sample: Sample; contexts?: boolean; matches: Row[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
 export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
 
+export function noticeCandidate(s: Sample) {
+  return s.profile < 0 && (s.step.document === "notice" || s.step.document === "web-notice");
+}
+
 /** A directory may lead to the website notice. The reverse is unsafe:
  * a general policy cannot fill a gap in a website-specific document. */
 export function noticeCoverage(rows: Sample[]) {
-  const candidates = rows.filter(s => s.profile < 0 && (s.step.document === "notice" || s.step.document === "web-notice"));
+  const candidates = rows.filter(noticeCandidate);
   const identified = candidates.filter(s => s.usable && s.visit?.notice?.identified);
   const incomplete = candidates.some(s => !s.usable || !s.visit?.notice || s.visit.notice.truncated ||
     (s.step.document === "web-notice" && !s.visit.notice.identified));

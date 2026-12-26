@@ -62,7 +62,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
         limit: q.limit, next: "Check the cited trial and any missing controls.", pointers: cited(q.refs) });
     }
     for (const d of source.statements) questions.push({
-      id: "statement-" + d.id, question: (d.identified ? "Identified notice" : "Other page text") + " · " + d.task + " · “" + d.quote + "”",
+      id: "statement-" + d.id, question: (d.identified ? analysis.page(d.sample) : "Other page text") + " · " + d.task + " · “" + d.quote + "”",
       answer: d.answer, limit: d.limit, next: d.next, pointers: [d.pointer, ...cited(d.observations)]
     });
     for (const d of source.withheld) questions.push({

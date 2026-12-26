@@ -8,7 +8,7 @@ import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { ROUTE } from "./flow-findings";
 import { incomplete } from "./coverage";
-import { beacon, shown, type Sample } from "./observations";
+import { beacon, noticeCandidate, shown, type Sample } from "./observations";
 import { cited } from "./references";
 
 const unique = <T>(values: T[]) => [...new Set(values)];
@@ -110,8 +110,8 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
     experiments.find(p => p.afterConfirmation && p.format) ??
     experiments.find(p => p.format && p.fields.length) ??
     experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0];
-  const docs = all.filter(s => s.profile < 0 && s.visit?.notice?.identified);
   const notice = source.statements.find(s => s.identified && s.review) ?? source.statements.find(s => s.identified);
+  const noticeCheck = study.notice;
   const contacts = all.flatMap(s => s.profile < 0 || !s.usable || !s.visit ? [] :
     s.visit.recipients.flatMap((r, i) => r.responses && isThirdParty(host, r.site) ?
       [{ site: r.site, path: s.path + "/recipients/" + i }] : []));
@@ -153,12 +153,14 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
       pointers: unique([...(example?.pointers ?? []), ...contacts.map(r => r.path), ...responses.flatMap(t => t.pointers),
         ...(!contacts.length ? effective.map(s => s.path + "/recipients") : [])]) },
     { id: "statement", question: "What did the site say?",
-      answer: notice ? "“" + notice.quote + "”" : docs.length ?
-        "A notice was identified. No supported statement from it could be compared." :
-        "The study could not establish an applicable notice.",
+      answer: notice ? (noticeCandidate(notice.sample) ? "" : result.page(notice.sample) + " · " + notice.sample.id + " · ") +
+        "“" + notice.quote + "”" : noticeCheck.status === "single" ?
+        "A privacy notice was identified. No supported statement from it could be compared." : noticeCheck.reason,
       limit: "The wording may depend on definitions, linked documents, dates and location.",
-      next: "Read the surrounding section and any linked provider list. Preserve the relevant wording.",
-      pointers: notice ? [notice.pointer] : docs.map(s => s.path + "/notice") },
+      next: source.noticeFound ? "Read the surrounding section and any linked provider list. Preserve the relevant wording." :
+        "Check the original page and confirm which notice covers this site and region.",
+      pointers: notice ? [notice.pointer] : noticeCheck.samples.map(s =>
+        s.usable && s.visit?.notice && noticeCandidate(s) ? s.path + "/notice" : s.path) },
     { id: "check", question: "Does the evidence support it?",
       answer: notice?.answer ?? source.services[0]?.answer ??
         "Unresolved. A browser record alone cannot establish what the website promised.",

@@ -484,6 +484,64 @@ test("a lost HTTP body keeps only completed receipts, rejects a bad chain and ne
   assert.equal(count, 2);
 });
 
+test("notice coverage distinguishes an examined page, missing text and failed discovery in every reading", () => {
+  const file = policyFile("Privacy and data handling");
+  const page = file.discovery[1].visit;
+  function read() {
+    const bundle = seal(file);
+    const before = JSON.stringify(bundle);
+    const report = analyze(bundle);
+    const check = report.study.checks.find(c => c.title === "Privacy notice")!;
+    const cited = studyView(bundle, "cited", report);
+    const answer = cited.questions.find(q => q.id === "statement")!;
+    assert.equal(report.source.noticeFound, false);
+    assert.equal(check.status, "incomplete");
+    assert.ok(answer.answer.includes(check.reason));
+    assert.ok(answer.pointers.some(p => p.startsWith("/evidence/discovery/1/visit")));
+    assert.ok(markdown(bundle, report).includes(check.reason));
+    assert.equal(JSON.stringify(bundle), before);
+    return check.reason;
+  }
+  page.notice = inspectNotice("How we handle your data. We use analytics.", false, false);
+  assert.match(read(), /D2.*checked.*text.*could not confirm/i);
+  page.notice = inspectNotice("Partial text", true, false);
+  assert.match(read(), /D2.*cut short/);
+  page.notice = null;
+  assert.match(read(), /D2.*text.*unavailable/i);
+  page.observed.gaps.push("navigation");
+  assert.match(read(), /D2.*did not load/);
+});
+
+test("a cookie settings document can name a service but cannot establish a privacy notice or a missing name", () => {
+  const file = policyFile("Cookie policy\n\nWe store preferences for one day.");
+  const doc = file.discovery[1];
+  doc.path = "/cookie-policy";
+  doc.visit.document = "settings";
+  file.profiles[0].visits[0].recipients.push({
+    site: "google-analytics.com", attempts: 1, responses: 1, scripts: 1, posts: 0, firstResponse: 300, afterDecision: 0,
+    queryEchoes: 0, fragmentEchoes: 0
+  });
+  const bundle = seal(file);
+  const report = analyze(bundle);
+  assert.equal(report.source.noticeFound, false);
+  assert.deepEqual(report.source.unmatched, []);
+  assert.match(report.source.services[0].answer, /withheld/);
+  assert.equal(report.study.checks.find(c => c.title === "Privacy notice")?.status, "unsupported");
+  assert.doesNotMatch(markdown(bundle, report), /Privacy notice identified|A notice was identified|No matching name/);
+  doc.visit.notice = inspectNotice("Cookie policy\n\nWe use Google Analytics.\n\nWe retain analytics data for 90 days.", false, true,
+    { domain: "example.org", blocks: [], detail: doc.visit.detail! });
+  const named = seal(file);
+  const result = analyze(named);
+  assert.equal(result.source.noticeFound, false);
+  assert.deepEqual(result.source.mentioned, ["Google Analytics"]);
+  assert.match(result.source.services[0].answer, /linked document · D2/);
+  const { questions } = studyView(named, "cited", result);
+  assert.match(questions.find(q => q.id === "statement")!.answer, /Cookie settings · D2/);
+  assert.match(questions.find(q => q.id === "statement-D2.1")!.question, /^Cookie settings/);
+  assert.match(markdown(named, result), /notice\/statements\/0. · Cookie settings/);
+  assert.doesNotMatch(JSON.stringify(studyView(named, "reduced")), /cookie-policy|Google Analytics|example\.org/);
+});
+
 test("notice matching is suppressed for missing, short, cut-off or unidentified notices", () => {
   const file = policyFile("Privacy");
   for (const trial of file.profiles.filter(p => p.variant === "default")) trial.visits[0].recipients.push({
@@ -576,6 +634,7 @@ test("a saved notice identified under the earlier rules stays verifiable without
   assert.equal(original.receipt?.claim.study, "sbl-online/5");
   assert.equal(original.evidence.discovery[1].visit.notice?.identified, true);
   assert.equal(report.source.noticeFound, false);
+  assert.match(report.study.notice.reason, /D2.*earlier study.*address alone/);
   assert.equal(studyView(original, "cited").documents[0].identified, false);
   assert.equal(compareStudies(original, original).notices[0].result, "Document comparison withheld");
   assert.deepEqual(report.source.unmatched, []);
