@@ -18,6 +18,8 @@ API, and a release tag never declares one.
 - [Scanner `sbl-v3.38.0`](docs/limitations.md#reading-a-v338-visit) records
   redirect methods and statuses where available, checks empty upload
   evidence and recognizes additional consent wording during observation.
+  During synthetic typing the literal check can reach 512 KiB per plain
+  text upload. Failed reads also consume the 12 MiB visit budget.
   [Pixel route rules](docs/v3-pixel-reference.md) distinguish a request,
   a recognized event and a response. Visit interpretation 4 can cite an
   analytics response even when the comparison remains incomplete. PDF

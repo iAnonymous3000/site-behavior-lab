@@ -691,14 +691,14 @@ test("delivered typing envelopes at the capture limit and unreadable sends to un
 
 test("Chromium sends large plain text. Bounded literal hits survive while decoding remains partial", async (t) => {
   let port: number;
-  let oversizedWithCanary = 0;
+  const received: number[] = [];
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
       req.setEncoding("utf8");
       req.on("data", (chunk) => { body += chunk; });
       req.on("end", () => {
-        if (body.indexOf("sblcanary") > MAX_TRANSIENT_BODY_CHARS) oversizedWithCanary++;
+        if (body.indexOf("sblcanary") > MAX_TRANSIENT_BODY_CHARS) received.push(Buffer.byteLength(body));
         res.writeHead(204, { "Access-Control-Allow-Origin": "*" });
         res.end();
       });
@@ -708,8 +708,10 @@ test("Chromium sends large plain text. Bounded literal hits survive while decodi
     res.end(`<!doctype html><h1>Contact</h1><input type="email">
       <script>
         function send(value) {
-          const pad = location.pathname === "/beyond" ? 262145 - value.length :
-            location.pathname === "/boundary" ? 262144 - value.length :
+          const pad = location.pathname === "/beyond" ? 524289 - value.length :
+            location.pathname === "/boundary" ? 524288 - value.length :
+            location.pathname === "/previous" ? 262144 - value.length :
+            location.pathname === "/next" ? 262145 - value.length :
             location.pathname === "/late" ? 130000 : 68000;
           fetch("http://localhost:${port}/g/collect?v=2&tid=G-DEMO&en=page_view",
             { method: "POST", mode: "no-cors", body: "x".repeat(pad) + value });
@@ -726,8 +728,8 @@ test("Chromium sends large plain text. Bounded literal hits survive while decodi
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  for (const path of ["large", "mixed", "passive", "late", "boundary", "beyond"]) {
-    const before = oversizedWithCanary;
+  for (const path of ["large", "mixed", "passive", "late", "previous", "next", "boundary", "beyond"]) {
+    const before = received.length;
     const report = await scanSiteV3(
       { url: `http://127.0.0.1:${port}/${path}`, scrollCheck: false, activeInputProbe: path !== "passive", policyCheck: false },
       { allowLoopbackFixture: true, passiveDwellMs: 400, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
@@ -749,7 +751,9 @@ test("Chromium sends large plain text. Bounded literal hits survive while decodi
     if (path === "passive") assert.equal(arm.probes.keystrokes.status, "skipped");
     else {
       assert.equal(arm.keystrokes.fieldsTyped, 1);
-      assert.equal(oversizedWithCanary - before, 1, path);
+      assert.equal(received.length - before, 1, path);
+      const limits: Record<string, number> = { previous: 262144, next: 262145, boundary: 524288, beyond: 524289 };
+      if (limits[path]) assert.equal(received[before], limits[path], path);
       assert.deepEqual(arm.probes.keystrokes, gap);
       assert.equal(arm.keystrokes.leaks.length, path === "beyond" ? 0 : path === "mixed" ? 2 : 1, path);
       assert.ok(arm.keystrokes.leaks.every(leak => leak.domain === "localhost" &&
@@ -981,7 +985,8 @@ test("bounded call stacks preserve both ends without attributing an incomplete r
 
 test("large text reads require a typed value and a single bounded plain wire body", async () => {
   for (const scenario of ["match", "other", "early", "passive", "no-canary", "compressed", "file",
-    "absent-type", "unconfirmed", "oversized", "wrong-length", "redirect", "duplicate"]) {
+    "absent-type", "unconfirmed", "oversized", "wrong-length", "redirect", "duplicate",
+    "duplicate-length", "duplicate-type", "transfer", "range"]) {
     const trial = capture(undefined, scenario === "no-canary" ? [] : [canary]);
     const { collector, post, send } = trial;
     if (scenario === "passive") collector.setPhase("passive-load");
@@ -991,7 +996,11 @@ test("large text reads require a typed value and a single bounded plain wire bod
         scenario === "wrong-length" ? data.length - 1 : data.length),
       "Content-Type": scenario === "absent-type" ? undefined :
         scenario === "file" ? "multipart/form-data" : "text/plain;charset=UTF-8",
-      ...(scenario === "compressed" ? { "Content-Encoding": "gzip" } : {})
+      ...(scenario === "compressed" ? { "Content-Encoding": "gzip" } : {}),
+      ...(scenario === "duplicate-length" ? { "content-length": String(data.length) } : {}),
+      ...(scenario === "duplicate-type" ? { "content-type": "text/plain" } : {}),
+      ...(scenario === "transfer" ? { "Transfer-Encoding": "chunked" } : {}),
+      ...(scenario === "range" ? { "Content-Range": "bytes 0-100/200" } : {})
     };
     let reads = 0;
     const channel = {
@@ -1009,7 +1018,8 @@ test("large text reads require a typed value and a single bounded plain wire bod
     await new Promise(resolve => setImmediate(resolve));
     if (scenario === "redirect") post(undefined, "https://second.example/", "post", true);
     if (scenario === "duplicate") extra();
-    assert.equal(reads, Number(!["passive", "no-canary", "compressed", "file", "absent-type", "oversized"].includes(scenario)), scenario);
+    assert.equal(reads, Number(!["passive", "no-canary", "compressed", "file", "absent-type", "oversized",
+      "duplicate-length", "duplicate-type", "transfer", "range"].includes(scenario)), scenario);
     if (scenario === "unconfirmed") assert.equal(trial.inspect().leaks.length, 0, scenario);
     if (scenario !== "unconfirmed") send("Network.responseReceived", { requestId: "post", response: { status: 204 } });
     const { leaks } = trial.inspect();
@@ -1018,6 +1028,38 @@ test("large text reads require a typed value and a single bounded plain wire bod
     assert.doesNotMatch(JSON.stringify(collector.buildKeystrokeCandidates()), /private-prefix/);
     assert.doesNotMatch(JSON.stringify(collector.buildNetworkRequests(firstParty)), /sblcanary|private-prefix/);
     assert.equal(trial.inspect("https://tracker.example/").leaks.length, 0);
+  }
+});
+
+test("missing text reads spend the visit budget once, including failed or conflicting replies", async () => {
+  for (const outcome of ["pending", "rejected", "mismatch", "complete"]) {
+    const { collector, post } = capture(undefined, [canary]);
+    let reads = 0;
+    const fit = 12 * 1024 * 1024 / MAX_ACTIVE_TEXT_BYTES;
+    assert.ok(Number.isInteger(fit) && fit < 64);
+    const text = "x".repeat(MAX_ACTIVE_TEXT_BYTES - canary.length) + canary;
+    const pending = Promise.withResolvers<{ postData: string }>();
+    const channel = {
+      send: async () => {
+        reads++;
+        if (outcome === "pending") return pending.promise;
+        if (outcome === "rejected") throw new Error("no data");
+        return { postData: outcome === "mismatch" ? canary : text };
+      }, onEvent() {}, onClose() {}, close() {}
+    };
+    for (let i = 0; i < fit + 1; i++) {
+      const requestId = "body-" + i;
+      post(undefined, target, requestId);
+      collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSentExtraInfo", {
+        requestId, headers: { "Content-Type": "text/plain", "Content-Length": String(text.length) }
+      }, channel);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    pending.resolve({ postData: text });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, fit, outcome);
+    post(canary, firstParty, "after");
+    assert.ok(collector.buildBeaconInputs().every(entry => !entry.postData && entry.incompleteBody), outcome);
   }
 });
 

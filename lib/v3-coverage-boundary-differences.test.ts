@@ -397,9 +397,9 @@ const METHODOLOGY_FACTS: {
       label: "request body limit as the browser applies it"
     },
     {
-      statement: /\bplain text uploads up to 256 KiB\b/,
+      statement: /\bplain text uploads up to 512 KiB\b/,
       file: CAPTURE_LIMITS_FILE,
-      text: "export const MAX_ACTIVE_TEXT_BYTES = 256 * 1024;",
+      text: "export const MAX_ACTIVE_TEXT_BYTES = 512 * 1024;",
       label: "large literal-only text checks"
     },
     {
@@ -421,7 +421,7 @@ const METHODOLOGY_FACTS: {
       label: "typing-test field inspection budget across eligible messages"
     },
     {
-      statement: /\bbodies stop being kept once a visit holds 12 MiB of them\b/,
+      statement: /\bbody inspection has a 12 MiB budget per visit\b/,
       file: CDP_NETWORK_FILE,
       text: "const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;",
       label: "request body total per visit"

@@ -549,10 +549,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             channels exercised during this visit. A skipped test gives no count. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing
-            WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
-            From <code>sbl-v3.37.0</code>, the scanner also checks for the literal test value in
-            plain text uploads up to 256 KiB when Chromium leaves out a body during typing and
-            confirms its type and size. The scanner discards the text. Other encodings can still
+            WebSocket frames within the limits above. Request body inspection has a 12 MiB budget per visit.
+            From <code>sbl-v3.38.0</code>, that includes unsuccessful follow-up reads. The scanner
+            can check for a literal test value in plain text uploads up to 512 KiB when Chromium
+            omits the body during typing and confirms its type and size. Version 3.37 checked up to
+            256 KiB. The scanner discards the text. Other encodings can still
             escape detection, so the report marks inspection as partial.
             From <code>sbl-v3.33.0</code>, the typing test allows 16,384 individual field checks
             across eligible messages. It can skip groups with no possible match. A field left

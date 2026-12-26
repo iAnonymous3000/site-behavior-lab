@@ -1,5 +1,5 @@
 import type { CDPSession, Page, Request, Response } from "playwright";
-import { zeroContentLengthV3 } from "../capture-limits";
+import { requestBodyLengthV3 } from "../capture-limits";
 import { RequestCoverage } from "../online/request-coverage";
 import { raceTimeout } from "../scanner/cdp-read";
 import { parseStrictJson } from "../../strict-json";
@@ -23,7 +23,7 @@ export class HeaderMatches {
   headers(id: string, data: Wire | null, headers?: Record<string, string>) {
     // Keep a single fact from the outgoing headers, never the raw values.
     // Duplicates, a reused id, transfer coding or absent evidence rule it out.
-    if (zeroContentLengthV3(headers)) this.empty.add(id);
+    if (requestBodyLengthV3(headers) === 0) this.empty.add(id);
     this.extra.set(id, this.extra.has(id) ? null : data);
   }
   zeroLength(id: string, delivered: boolean) {

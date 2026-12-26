@@ -5,7 +5,7 @@ import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../..
 import { partyKey } from "../../domain-utils";
 import { unansweredPlainHttpV3 } from "../typing-evidence";
 import { minimalDocumentIssueV3 } from "../page-subject";
-import { MAX_ACTIVE_TEXT_BYTES, MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3, zeroContentLengthV3 } from "../capture-limits";
+import { MAX_ACTIVE_TEXT_BYTES, MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3, requestBodyLengthV3 } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import type { BeaconInputV3 } from "../probes/beacons";
 import { largeTextMatchesV3, plainTextUploadV3, type KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
@@ -267,8 +267,7 @@ export class CdpNetworkV3 {
   private omittedActiveInputWsFrames = 0;
   private omittedUntrackedActiveInputWsFrames = 0;
   private omittedRedirectKeystrokeHops = 0;
-  private retainedPostDataBytes = 0;
-  private pendingPostDataBytes = 0;
+  private chargedPostDataBytes = 0;
   private bodyReads = 0;
   private retainedUrlChars = 0;
   private incompleteRedirectBeacon = false;
@@ -590,11 +589,11 @@ export class CdpNetworkV3 {
 
   /** A request body clipped for transient inspection, or null once the visit's budget for bodies is spent. */
   private retainPostData(postData: string): string | null {
-    if (this.retainedPostDataBytes >= MAX_TOTAL_POST_DATA_BYTES) return null;
+    if (this.chargedPostDataBytes >= MAX_TOTAL_POST_DATA_BYTES) return null;
     const clipped = postData.slice(0, MAX_TRANSIENT_BODY_CHARS);
     const byteLen = Buffer.byteLength(clipped, "utf8");
-    if (this.retainedPostDataBytes + this.pendingPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
-    this.retainedPostDataBytes += byteLen;
+    if (this.chargedPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
+    this.chargedPostDataBytes += byteLen;
     return clipped;
   }
 
@@ -610,29 +609,29 @@ export class CdpNetworkV3 {
         entry.redirectChain.length || entry.priorExtraInfoPairs || entry.lastRedirectedHop ||
         entry.blockedByRoute || entry.fromServiceWorker || entry.preconnectionFailed ||
         /^multipart\//i.test(entry.rawContentType ?? "") || this.signal.aborted ||
-        this.bodyReads >= 64 || this.retainedPostDataBytes + this.pendingPostDataBytes + bytes > MAX_TOTAL_POST_DATA_BYTES) return;
+        this.bodyReads >= 64 || this.chargedPostDataBytes + bytes > MAX_TOTAL_POST_DATA_BYTES) return;
     const large = bytes > MAX_TRANSIENT_BODY_CHARS;
     if (large && (entry.phase !== "active-input" || !this.activeCanaries.length || !entry.wirePlainText ||
         !plainTextUploadV3(entry.rawContentType ?? "text/plain", entry.rawContentEncoding))) return;
     this.bodyReads++;
     entry.bodyReadStarted = true;
-    this.pendingPostDataBytes += bytes;
+    // Spend the declared length at dispatch. Concurrent, failed, discarded
+    // and mismatched reads all consume the same finite visit budget.
+    this.chargedPostDataBytes += bytes;
     const url = entry.rawUrl;
     void read().then(({ postData }) => {
-      this.pendingPostDataBytes -= bytes;
       if (this.signal.aborted || this.requestsByCdpId.get(id) !== entry || entry.rawUrl !== url ||
           entry.redirectChain.length || entry.requestExtraInfoCount !== 1 || entry.lastRedirectedHop ||
           typeof postData !== "string" || postData.length > bytes || Buffer.byteLength(postData) !== bytes) return;
       if (large) {
-        // Charge the whole read even though we only keep known synthetic
-        // matches. Leave full decoding, including beacon coverage, partial.
-        this.retainedPostDataBytes += bytes;
+        // Keep only matches to synthetic values. Decoding remains partial.
         entry.largeTextMatches = largeTextMatchesV3(postData, this.activeCanaries);
         return;
       }
-      entry.rawPostData = this.retainPostData(postData);
-      entry.incompleteBody = entry.rawPostData === null;
-    }, () => { this.pendingPostDataBytes -= bytes; });
+      // Already charged and byte-checked within the ordinary decode limit.
+      entry.rawPostData = postData;
+      entry.incompleteBody = false;
+    }, () => { /* Keep the missing-body gap and the charge. */ });
   }
 
   private captureBody(req: Record<string, unknown> | undefined) {
@@ -930,8 +929,7 @@ export class CdpNetworkV3 {
     if (!entry) return;
     const headers = normalizeHeaderMap(params.headers);
     entry.wirePlainText = plainTextUploadV3(headers["content-type"], headers["content-encoding"]);
-    if (zeroContentLengthV3(params.headers)) entry.bodyBytes = 0;
-    else if (/^[1-9]\d{0,5}$/.test(headers["content-length"])) entry.bodyBytes = Number(headers["content-length"]);
+    entry.bodyBytes = requestBodyLengthV3(params.headers);
     if (!("id" in entry)) {
       entry.requestHeaders = extractAllowlistedRequestHeaders(headers);
       return;

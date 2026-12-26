@@ -261,14 +261,20 @@ Missing bodies, including some Blob uploads, can sometimes be read back from
 Chromium. The scanner checks a browser-reported length, skips multipart
 recovery and limits follow-up reads to 64 per visit within the same
 12 MiB transient budget. The general decode limit remains 64,000 bytes.
-From v3.37, when the scanner has attempted synthetic input, a single
-unambiguous browser send header can also authorize a literal check of
-an omitted, uncompressed text/plain upload through 256 KiB. It must match
-the declared byte length. Only matches to this visit's known test values
-survive the read. Recipient and dispatch checks still apply. Larger reads
-keep typing and analytics coverage partial. The extension does not decode
-encoded values or apply to sockets. Compare like scanner versions only. A stalled field read can leave evidence of a send without a
-confirmed field count.
+When the scanner has attempted synthetic input, unambiguous outgoing
+headers can also authorize a literal check of an omitted, uncompressed
+text/plain upload through 512 KiB in v3.38 (256 KiB in v3.37). Chromium
+returns the whole body or nothing. It must match the declared byte
+length. In v3.38 each follow-up spends its declared length at dispatch,
+even on a failed or discarded read. At most 24 full 512 KiB checks fit
+in the same 12 MiB visit budget, fewer when other requests use it.
+Only matches to this visit's known test values survive the read.
+Recipient and dispatch checks still apply.
+
+This check leaves typing and analytics coverage partial. It does not
+decode encoded values or apply to sockets. A larger body can contain a
+test value beyond coverage. Compare like scanner versions only. A stalled
+field read can leave evidence of a send without a confirmed field count.
 
 Before v3.33, HTTP times usually start at browser attachment while socket
 times include setup. New HTTP offsets include setup too. Socket times

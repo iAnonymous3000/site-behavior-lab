@@ -181,9 +181,10 @@ whether a test enforces it against the scanner source or it rests on review.
   further checks makes the test partial. Earlier reports may lack discovery
   information. A zero covers only qualifying third-party or aliased sends
   in the tested fields and channels. A send can occur after capture ends.
-  From `sbl-v3.37.0`, a [limited second check](docs/limitations.md#reading-a-v3-visit)
-  can find literal test values in omitted plain text uploads up to 256 KiB.
-  These uploads still count as partial coverage.
+  From `sbl-v3.38.0`, a [limited second check](docs/limitations.md#reading-a-v3-visit)
+  can find literal test values in omitted plain text uploads up to 512 KiB
+  (256 KiB in v3.37). These uploads still count as partial coverage.
+  The 12 MiB inspection budget per visit includes unsuccessful reads.
   Historical v1/v2 reports give a typed-field count only if at least one field accepted the value. If no field accepted it, those reports carry
   no typed-field count.
 - Live v3 marks network capture partial for shared workers and for service

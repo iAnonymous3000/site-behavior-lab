@@ -68,10 +68,11 @@ test("missing captures, incomplete decoding and bounded inspection remain distin
   assert.deepEqual(late?.labels, ["http-body:plain"]);
   assert.equal(late?.incompleteInspection, true);
   const beyond = rows.find(row => row.id === "beyond-large-text");
-  if (beyond?.observed !== "present") assert.equal(beyond?.incompleteInspection, true);
+  assert.equal(beyond?.observed, "present");
+  assert.deepEqual(beyond?.labels, ["http-body:plain"]);
+  assert.equal(beyond?.incompleteInspection, true);
   assert.equal(countDetectorCases(rows).unknownReference, 2);
-  // The known canary beyond the inspection bound is retained in the output.
-  // Never require that a future implementation continue missing it.
+  // Keep the earlier 256 KiB challenge fixed when the capture limit changes.
   assert.equal(countDetectorCases(rows).trueNegative, 0);
 });
 
