@@ -483,7 +483,8 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       </details>
       <p>{report.visitor.next}</p><p className={s.muted}>Interpretation · {report.visitor.reader}</p>
     </section>}
-    <Documents key={bundle.sha256} report={report} bundle={bundle} show={show} />
+    {/* The imported study’s case controls are siblings keyed by the same study digest. */}
+    <Documents key={"documents-" + bundle.sha256} report={report} bundle={bundle} show={show} />
     <Sequence report={report} show={show} />
     {report.matrix.length > 0 && <Conditions report={report} show={show} />}
     <section>

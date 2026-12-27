@@ -383,9 +383,12 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/Imported evidence/).first().waitFor();
     await page.getByText(/Signed receipt included/).waitFor();
     await width();
-    await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
-    await button("Back to finding").click();
-    assert.equal(await button("Start a private case").count(), 1, "case controls stay unique after reviewing the evidence");
+    for (let i = 0; i < 2; i++) {
+      await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
+      await button("Back to finding").click();
+      assert.equal(await button("Start a private case").count(), 1, "case controls stay unique after reviewing the evidence");
+      assert.equal(await page.locator("#site-statements").count(), 1, "one document review per imported study");
+    }
     await button("Start a private case").click();
     await page.getByRole("heading", { name: /Private case/ }).waitFor();
     await page.getByText(/Automatic comparisons require the same signed scanner revision/).waitFor();
