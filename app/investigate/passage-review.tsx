@@ -167,9 +167,8 @@ export function PassageReview({ item, bundle, session }: { item: Claim; bundle: 
     <h4>{item.question}</h4>
     <p role="status"><strong>{statusText[item.status]}</strong>
       {limited && " · The document text matches. This passage still needs a scope review."}
-      {mismatch && " · The supplied copy did not verify this quotation in context."}
-      {item.status !== "scope-unchecked" && !mismatch && " · " + item.scope.explanation}
-      {item.scope.state === "disputed" && !mismatch && " · You questioned this comparison."}</p>
+      {mismatch && item.test === "scope" && " · The supplied copy did not verify this quotation in context."}
+      {item.status !== "scope-unchecked" && " · " + item.scope.explanation}</p>
     {item.exceptions.map(text => <p key={text}>{text}</p>)}
     {item.observation && <p>{item.observation}</p>}
     {evidence && <details>

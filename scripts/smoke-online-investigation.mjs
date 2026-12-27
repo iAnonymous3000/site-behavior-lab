@@ -587,7 +587,7 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   await reason.focus();
   await page.keyboard.type("Another");
   assert.equal(await reason.inputValue(), "scope");
-  assert.match(await status.innerText(), /Inconclusive.*questioned/);
+  assert.match(await status.innerText(), /Inconclusive.*Investigator objection.*Another page/);
   await reason.selectOption("");
   assert.match(await status.innerText(), /Browser observation recorded/);
   const copy = page.getByLabel("Policy text", { exact: true });
@@ -709,7 +709,13 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   await open(saved, "Open private case");
   await button("Read selected report").click();
   await status.waitFor();
-  assert.match(await status.innerText(), /Inconclusive.*exception or date/);
+  assert.match(await status.innerText(), /Inconclusive.*Investigator objection.*exception or date/);
+  assert.doesNotMatch(await status.innerText(), /You questioned/);
+  await page.getByText("Check a policy copy against the recorded text", { exact: true }).press("Enter");
+  await copy.fill("a separate private note");
+  await button("Check text").click();
+  assert.match(await status.innerText(), /Investigator objection.*exception or date/);
+  await button("Clear copy and result").click();
   const reopened = (await save("Save report")).toString();
   assert.doesNotMatch(reopened, /Possible conflict|All requests stay in the local test/);
   assert.match(reopened, /Investigator objection/);
