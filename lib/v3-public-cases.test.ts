@@ -255,7 +255,8 @@ test("the rendered public edition reproduces every lookup, example and correctio
   const edition = publicEdition();
   const expected = snapshot.items.map(({ destinations: _d, networkTotalsComplete: _t, networkStatus: _n,
     visitGaps: _g, questions, ...item }) => ({
-    ...item, questions: questions.map(({ exampleRequests: _r, ...q }) => q)
+    ...item, questions: questions.map(({ exampleRequests: _r, topic, question, limit, ...q }) =>
+      ({ prompt: { topic, question, limit }, ...q }))
   }));
   assert.deepEqual(edition.publications, expected);
   assert.deepEqual(edition.history, snapshot.history);

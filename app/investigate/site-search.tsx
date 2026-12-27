@@ -74,17 +74,17 @@ function Baseline({ item, base }: { item: SearchResult; base: string }) {
     {item.coverageNote && <p className={s.notice}>{item.coverageNote}</p>}
     <p>The baseline left choices untouched. It cannot show what changes after a saved refusal.</p>
     <div className={c.baseline}>
-      {item.questions.map(q => <details key={q.topic}>
-        <summary>{q.question}</summary>
+      {item.questions.map(q => <details key={q.prompt.topic}>
+        <summary>{q.prompt.question}</summary>
         <p>{q.answer}</p>
         {q.examples.length > 0 && <>
-          <p className={s.muted}>{q.topic === "destinations" ?
+          <p className={s.muted}>{q.prompt.topic === "destinations" ?
             "Examples by catalog domain. A domain can serve different products and purposes." :
-            q.topic === "storage" ? "Selected cookie name patterns. Names alone cannot establish the writer." :
+            q.prompt.topic === "storage" ? "Selected cookie name patterns. Names alone cannot establish the writer." :
             "Examples of recorded activity."}</p>
           <ul>{q.examples.map(row => <li key={row.pointer}>{row.fact} · <code>{row.pointer}</code></li>)}</ul>
         </>}
-        <p className={s.muted}>{q.limit}</p>
+        <p className={s.muted}>{q.prompt.limit}</p>
         <p>Source rows · <code>{q.evidence.join(", ")}</code></p>
       </details>)}
       {item.comparisons.map((v, i) => <details key={i}>

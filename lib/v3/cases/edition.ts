@@ -19,9 +19,11 @@ export type CaseRows = Record<string, Record<string, string>>;
 // Only the fields rendered by the private, offline search. The public
 // connector also uses the complete publication index and raw row counts.
 export type Baseline = Omit<Published, "destinations" | "networkTotalsComplete" | "networkStatus" | "visitGaps" | "questions"> & {
-  questions: Omit<Question, "exampleRequests">[];
+  questions: (Pick<Question, "answer" | "evidence" | "examples"> & {
+    prompt: Pick<Question, "topic" | "question" | "limit">;
+  })[];
 };
-export type Library<T extends Baseline = Baseline> = {
+export type Library<T extends Baseline | Published = Baseline> = {
   publications: T[];
   history: typeof index.history;
   reviewEvents: Record<string, string[]>;
@@ -33,7 +35,7 @@ export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
   entry.revision ? sourceAt(entry.revision, "public/v3/reports/" + entry.id + ".json")
     : "https://sitebehavior.org/v3/reports/" + entry.id + ".json";
 
-export function reviewIn({ publications, reviewEvents }: Library, item: PublicCase) {
+export function reviewIn({ publications, reviewEvents }: Library<Baseline | Published>, item: PublicCase) {
   return {
     corrections: reviewEvents[item.slug],
     archived: !!item.reportId && !publications.some(p => p.id === item.reportId && p.sha256 === item.sha256)
@@ -42,7 +44,7 @@ export function reviewIn({ publications, reviewEvents }: Library, item: PublicCa
 
 export const matchesDomain = sameWebsiteName;
 
-export function lookupIn<T extends Baseline>({ publications, history }: Library<T>, domain: string) {
+export function lookupIn<T extends Baseline | Published>({ publications, history }: Library<T>, domain: string) {
   const report = publications.find(row => matchesDomain(domain, row.domain));
   const root = domain.replace(/^www\./, "");
   const agency = directoryAgency(root);

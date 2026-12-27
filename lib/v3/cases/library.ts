@@ -29,8 +29,8 @@ export function publicEdition(): Library {
     analyticsNote, summary, coverageNote, earlier, questions, comparisons }) => ({
     id, domain, measured, scanner, sha256, revision, events, analyticsNote, summary, coverageNote, earlier,
     questions: questions.map(({ topic, question, answer, limit, evidence, examples }) =>
-      share({ topic, question, answer, limit, evidence: share(evidence), examples })),
-    comparisons: comparisons.map(share)
+      share({ prompt: share({ topic, question, limit }), answer, evidence: share(evidence), examples: share(examples) })),
+    comparisons: comparisons.map(c => share({ ...c, evidence: share(c.evidence) }))
   }));
   return { ...edition, publications: entries };
 }
