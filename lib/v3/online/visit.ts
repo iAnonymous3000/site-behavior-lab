@@ -20,7 +20,7 @@ import { mark, network, readFingerprint, readPage, snapshot, storage } from "./c
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { embeddedRefusal, blankVisit, format, partialBeaconFields, type Visit } from "./record";
-import { hasPartialFields, hasNetworkAccounting, hasContextRequests, ONLINE_VERSION, type Intent } from "./protocol";
+import { hasPartialFields, hasNetworkAccounting, hasContextRequests, hasNoticeScope, hasPassageTests, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
@@ -87,7 +87,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(variant);
   const telemetry = variant === "telemetry-off";
   const requireSaved = (savesSettings(variant) || telemetry) && step.role !== "prior";
-  const accounting = input.version === ONLINE_VERSION && visit.detail?.review ?
+  const accounting = hasNoticeScope(input.version) && visit.detail?.review ?
     Object.assign(visit.detail.review, { additionalLinks: [], emptyPosts: [] as number[], contextExcess: 0 }) : undefined;
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
@@ -188,7 +188,8 @@ async function measure(page: Page, input: Input, result: Result) {
     }
     if (visit.observed.gaps.includes("wrong-page")) return;
     stage = "state";
-    const links = await readPage(page, visit, discovery, hasContextRequests(input.version), input.version === ONLINE_VERSION);
+    const links = await readPage(page, visit, discovery, hasContextRequests(input.version),
+      hasNoticeScope(input.version), hasPassageTests(input.version));
     if (!links) return;
     if (discovery) result.links = links;
     const controls = await inspectControls(page, current, "inspect", null, !!input.extended, hasContextRequests(input.version));

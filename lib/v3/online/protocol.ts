@@ -13,11 +13,16 @@ const FIFTH_VERSION = "sbl-online/5";
 export const SIXTH_VERSION = "sbl-online/6";
 export const SEVENTH_VERSION = "sbl-online/7";
 export const EIGHTH_VERSION = "sbl-online/8";
-export const ONLINE_VERSION = "sbl-online/9";
-export const hasContextRequests = (version?: string) => version === EIGHTH_VERSION || version === ONLINE_VERSION;
+export const NINTH_VERSION = "sbl-online/9";
+export const TENTH_VERSION = "sbl-online/10";
+// Deploy readers and receipt verification before enabling new submissions.
+export const ONLINE_VERSION = NINTH_VERSION;
+export const hasPassageTests = (version?: string) => version === TENTH_VERSION;
+export const hasNoticeScope = (version?: string) => version === NINTH_VERSION || hasPassageTests(version);
+export const hasContextRequests = (version?: string) => version === EIGHTH_VERSION || hasNoticeScope(version);
 export const hasNetworkAccounting = (version?: string) => version === SEVENTH_VERSION || hasContextRequests(version);
 export const hasPartialFields = (version: string | undefined) => version === SIXTH_VERSION || hasNetworkAccounting(version);
-const locatedVersions = [FOURTH_VERSION, FIFTH_VERSION, SIXTH_VERSION, SEVENTH_VERSION, EIGHTH_VERSION, ONLINE_VERSION] as const;
+const locatedVersions = [FOURTH_VERSION, FIFTH_VERSION, SIXTH_VERSION, SEVENTH_VERSION, EIGHTH_VERSION, NINTH_VERSION, TENTH_VERSION] as const;
 export const signedVersions = [SECOND_VERSION, THIRD_VERSION, ...locatedVersions] as const;
 export const hasLocation = (version: string) => locatedVersions.some(v => v === version);
 export const hasReview = (version: string) => version === THIRD_VERSION || hasLocation(version);
@@ -83,6 +88,11 @@ export function readIntent(input: unknown): Intent {
   check(!intent.choices || intent.origin.startsWith("https://"));
   return intent;
 }
+export function submission(input: unknown) {
+  const intent = readIntent(input);
+  check(!hasPassageTests(intent.version) || hasPassageTests(ONLINE_VERSION));
+  return intent;
+}
 export const requiresUS = (intent: Intent) => "requireUS" in intent && intent.requireUS === true;
 export const repeats = (intent: Intent) => intent.version !== LEGACY_VERSION && intent.repeat;
 
@@ -92,7 +102,7 @@ export function parseInvestigation(body: string) {
     check(value && typeof value === "object" && !Array.isArray(value));
     const { turnstileToken = "", ...rest } = value as Record<string, unknown>;
     check(typeof turnstileToken === "string" && turnstileToken.length <= 2048);
-    const intent = readIntent(rest);
+    const intent = submission(rest);
     return { ok: true, intent, raw: { ...intent, turnstileToken } } as const;
   } catch {
     return {

@@ -318,6 +318,25 @@ A conflicting page label, changing exit or incomplete location evidence
 withholds the comparison. Earlier studies without these checks retain
 their page-label comparison and cannot establish a verified scanner region.
 
+## Reading a version 10 study
+
+The reader and receipt verifier accept `sbl-online/10`. Submission stays
+on version 9 until this reader has been verified in production. A later
+writer can recognize a DNT clause ending in “on the site” as well as “on
+the website”. This can select a previously budgeted DNT follow-up or
+change which other comparison fits. It also recognizes a small set of
+exact sentences about GA4 events, page title or location parameters,
+the maximum lifetime of `_ga` and identity. Scope warnings can withhold
+a comparison, including one selected by an older reader.
+
+Version 10 keeps the existing document, profile, time, traffic and
+file limits. It collects no additional raw values. Reconstruct the
+schedule from that study's own discovery, preserving the original
+protocol and any incomplete or additional visits. Compare like pages,
+conditions and time windows. Never backfill a missed passage or trial
+in an earlier study. To obtain a different measurement, start a new
+authorized study and retain both originals.
+
 ## Reading a version 9 study
 
 The investigation protocol and the single-page v3 scanner have separate

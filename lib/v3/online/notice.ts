@@ -19,7 +19,7 @@ const topics = {
 export const topic = oneOf(...Object.keys(topics) as (keyof typeof topics)[]);
 // Only closed vocabulary and an exact optional site subject. A product
 // name, a topic hit or an incomplete sentence is never a commitment.
-const dntAds = /^if ["“]?do not track["”]? is (?:set|enabled) before (?:a device|you) (?:visits?|access(?:es)?) (our (?:site|website)|[a-z]{2,30}\.[a-z]{2,12}), third-party conversion tracking and retargeting tools (?:won['’]t|will not) load (?:on the website|on our (?:site|website))[.!]$/i;
+const dntAds = /^if ["“]?do not track["”]? is (?:set|enabled) before (?:a device|you) (?:visits?|access(?:es)?) (our (?:site|website)|[a-z]{2,30}\.[a-z]{2,12}), third-party conversion tracking and retargeting tools (?:won['’]t|will not) load on (?:the|our) (?:site|website)[.!]$/i;
 const fourth = {
   "gpc-ads": /^we (?:will not|do not|don['’]t) load (?:third-party )?(?:advertising|retargeting|conversion tracking) (?:tags|pixels|scripts|tools) (?:if|when) (?:you enable|your browser sends) (?:a |the )?(?:global privacy control(?: \(gpc\))?|gpc)(?: signal)?[.!]$/i,
   "no-google-analytics": /^(?:we (?:do not|don['’]t) use google analytics(?: (?:on|for) (?:this|our) (?:site|website))?|(?:this|our) (?:site|website) does not use google analytics)[.!]$/i,
@@ -36,8 +36,17 @@ const eighth = {
   "dnt-unsupported": /^(?:we|(?:this|our) (?:site|website)) (?:currently )?(?:do not|don['’]t|does not) (?:currently )?(?:respond to|honou?r|recognize) (?:browser |web browser )?["“]?do not track["”]?(?: \(dnt\))? (?:signals|requests)[.!]$/i
 };
 export const eighthKinds = Object.keys(eighth);
+// Only complete sentences with a fixed subject, condition and object.
+// The value of a field, cookie or exception is never copied into a quote.
+const tenth = {
+  "ga-expiry": /^the _ga cookie (?:expires (?:within|in at most)|lasts (?:at most|no more than)) [1-9]\d{0,2} days[.!]$/i,
+  "ga-field": /^we (?:do not|never) send (?:the |your )?page (?:titles?|urls?|locations?) to google analytics(?: 4)?[.!]$/i,
+  "ga-refusal": /^we (?:do not|never) send (?:events|page views) to google analytics(?: 4)? after you (?:reject|decline|disable) analytics cookies[.!]$/i,
+  "ga-consent": /^we (?:do not|never) send (?:events|page views) to google analytics(?: 4)? (?:before|until) you (?:consent|give consent)[.!]$/i,
+  "identity-use": /^we (?:do not|never) use (?:analytics data|google analytics) to identify (?:you|individual visitors)[.!]$/i
+};
 const extension = {
-  ...eighth, ...fourth,
+  ...tenth, ...eighth, ...fourth,
   "dnt-ads": /^(?:we (?:do not|will not) load (?:third-party )?(?:conversion tracking|retargeting|advertising) (?:tools|pixels|tags) (?:if|when) (?:you enable|your browser sends) (?:a )?do not track(?: signal)?)[.!]$/i,
   "consent-before-tracking": /^we (?:will not|do not|don['’]t) (?:load|use|activate) (?:any )?(?:analytics|advertising|marketing|tracking) (?:cookies|scripts|tags|pixels|tools) (?:until you (?:give (?:your )?consent|agree|opt in)|without (?:your )?(?:prior )?consent)[.!]$/i,
   "choice-stop": /^if you (?:opt out of|disable|decline|reject) (?:analytics|performance) cookies, we (?:will not|won['’]t|no longer) (?:use|load|set) (?:analytics cookies|analytics scripts|google analytics)[.!]$/i,
@@ -68,7 +77,11 @@ export function subjectMatches(quote: string, domain: string) {
   return !actor || actor === "we" || actor === domain.split(".")[0];
 }
 
-function matches(source: string, domain?: string, extended = true, latest = true, scoped = true, current = true): Statement[] {
+export const passageOnly = ({ kind, quote }: Statement) =>
+  Object.hasOwn(tenth, kind) || (kind === "dnt-ads" && / load on the site[.!]$/i.test(quote));
+
+function matches(source: string, domain?: string, extended = true, latest = true, scoped = true,
+  current = true, passageTests = true): Statement[] {
   const result: Statement[] = [];
   // Reuse the scanner's limited assertion grammar, including its qualifier
   // and ambiguity rules. Never reproduce arbitrary prose from a web page.
@@ -89,7 +102,7 @@ function matches(source: string, domain?: string, extended = true, latest = true
       if (!qualified(sentences, i)) result.push({ kind: claimKind(key), quote: sentences[i] });
     }
   }
-  return result;
+  return passageTests ? result : result.filter(s => !passageOnly(s));
 }
 
 function readQuote(input: unknown) {
@@ -117,7 +130,15 @@ const held = object({ statement: readQuote, passage: anchor, context: anchor,
   reason: oneOf(...Object.keys(scopeReasons) as Reason[]) });
 export const explainScope = (reason: Reason) => scopeReasons[reason];
 
-function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean) {
+function passageQualifier(line: string, date: ReturnType<typeof statedDate>) {
+  if (/^(?:site navigation|navigation|search results|related (?:pages|links)|menu|footer|other (?:products|services)|mobile applications?)\s*[:.]?$/i.test(line) ||
+      /\b(?:see|read|review|subject to|described in|for) (?:the |our )?(?:(?:linked|separate|additional) )?(?:exclusions?|exceptions?|special provisions?)\b/i.test(line) ||
+      (!date && /^(?:last )?(?:updated|effective)(?: on| date)?[: \t]/i.test(line))) return "exception";
+  return null;
+}
+
+function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean, passageTests: boolean) {
+  const date = passageTests ? statedDate(source) : null;
   const lines = source.split("\n");
   const byKind = new Map<Statement["kind"], { statement: Statement; block: number; repeats: boolean }>();
   const point = (i: number) => ({ block: i + 1, sha256: hash(lines[i]) });
@@ -126,14 +147,14 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
   let scope: NonNullable<Notice["scope"]> | null = null;
   for (const [block, line] of lines.entries()) {
     if (current && scope?.reason !== "example") {
-      const reason = documentQualifier(line);
+      const reason = documentQualifier(line) ?? (passageTests ? passageQualifier(line, date) : null);
       if (reason && (!scope || reason === "example" || (reason === "exception" && scope.reason === "region"))) {
         scope = { ...point(block), reason };
       }
     }
     for (const sentence of line.split(/(?<=[。！？])\s*|(?<=[.!?])\s+|(?<=[.!?][”"])\s+/)) {
       if (sentence.length > 220 || !/[.!]$/.test(sentence)) continue;
-      for (const statement of matches(sentence, domain, true, true, true, current)) {
+      for (const statement of matches(sentence, domain, true, true, true, current, passageTests)) {
         const prev = byKind.get(statement.kind);
         if (prev) prev.repeats = true;
         else byKind.set(statement.kind, { statement, block, repeats: false });
@@ -230,15 +251,16 @@ export const normalizeNotice = (value: string) => value.replace(/\r/g, "").split
   .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 
 export function inspectNotice(body: string, truncated: boolean, identified = false,
-  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean; current?: boolean }): Notice {
+  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean; current?: boolean; passageTests?: boolean }): Notice {
   const rendered = normalizeNotice(body);
   const blocks = extra?.blocks.map(normalizeNotice).filter(Boolean) ?? [];
   const source = [rendered, ...blocks].join("\n");
   const current = extra?.current ?? !!extra?.scope;
+  const passageTests = current && !!extra?.passageTests;
   const candidates = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
-    extra?.detail.review?.contexts !== undefined, !!extra?.scope, current);
+    extra?.detail.review?.contexts !== undefined, !!extra?.scope, current, passageTests);
   const { withheld, scope } = extra?.scope && identified && !truncated ?
-    scopedStatements(source, extra.domain, candidates, current) : { withheld: [], scope: null };
+    scopedStatements(source, extra.domain, candidates, current, passageTests) : { withheld: [], scope: null };
   const statements = scope ? [] : candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
   if (extra) {
     if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;

@@ -1,3 +1,5 @@
+import { cookieTest, fieldTest, choiceTest, type Interpretation } from "./passage-tests";
+import { signalObserved } from "../journey/evidence";
 import { isThirdParty } from "../../domain-utils";
 import { adEvent, adScripts, analyticsScripts, flowMetric, flowRef, ROUTE } from "./flow-findings";
 import type { Notice } from "./notice";
@@ -21,6 +23,7 @@ type Statement = Notice["statements"][number];
 type Tests = [label: string, metric: Metric][];
 type Answer = {
   tests: Tests;
+  interpretation?: Interpretation;
   task: "Check the documents" | "Compare visits" | "Request records";
   signalLead?: { answer: string; refs: Reference[] };
   answer: string; observations: Reference[]; review: boolean; limit: string; next: string;
@@ -41,9 +44,10 @@ function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer
   const answers: string[] = [];
   let signalLead: Answer["signalLead"];
   for (const doc of ["entry", "related"] as const) {
-    const signaled = at(rows, mode, doc);
+    const signaled = at(rows, mode, doc).filter(s => !s.diagnostic);
     if (!signaled.length) continue;
-    const regular = at(rows, "default", doc).filter(s => signaled.some(d => d.round === s.round && d.firstInProfile === s.firstInProfile));
+    const regular = at(rows, "default", doc).filter(s => !s.diagnostic &&
+      signaled.some(d => d.round === s.round && d.firstInProfile === s.firstInProfile && d.step.path === s.step.path));
     const baseline = flowMetric(regular, scripts);
     const signal = flowMetric(signaled, scripts);
     const events = flowMetric(signaled, f => !f.via && isThirdParty(host, f.site) && adEvent(f));
@@ -51,7 +55,9 @@ function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer
     const allHave = (f: Flow, metric: Metric) => every(metric) && metric.refs.every(r => r.flows!.some(row => same(f, row)));
     const controls = (baseline.refs[0]?.flows ?? []).filter(f => allHave(f, baseline));
     const stable = controls.find(f => allHave(f, signal));
-    const clean = [...signaled, ...regular].every(s => s.usable && !s.visit!.incompleteNetwork && !s.visit!.detail!.review!.limited);
+    const clean = [...signaled, ...regular].every(s => s.usable && !!s.visit &&
+      signalObserved(s.mode, s.visit.observed) && !s.visit.incompleteNetwork && !s.visit.detail?.review?.limited &&
+      !s.visit.detail?.review?.incompleteRoutes);
     const complete = clean && repeated(signal) && repeated(baseline) && regular.length === signaled.length &&
       signaled.some(s => s.round === 1) && signaled.some(s => s.round === 2);
     const matched = complete && stable;
@@ -92,6 +98,13 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
     "This checks the opening browser snapshot in fresh profiles. A stored cookie can have a different purpose. A request alone cannot prove a cookie was written.",
     "Check the cookie inventory, exemptions and first write in a clean profile before interacting.", !!m.yes);
   switch (kind) {
+    case "ga-expiry": return cookieTest(rows, quote);
+    case "ga-field": return fieldTest(rows, quote);
+    case "ga-refusal":
+    case "ga-consent": return choiceTest(rows, quote, kind === "ga-refusal");
+    case "identity-use": return records("The identity of a visitor cannot be inferred from these browser records.",
+      "A browser identifier or a field name cannot establish how the recipient links data to a person.",
+      "Request the linkage rules, access records and the configuration in effect on the study date.");
     case "dnt-ads": return adSignalTest(rows, host, "dnt");
     case "gpc-ads": return adSignalTest(rows, host, "gpc");
     case "tag-manager-use":

@@ -5,7 +5,7 @@ import { blankVisit, type Case } from "./v3/online/record";
 import { schedule, type VisitStep } from "./v3/online/schedule";
 import type { Purpose } from "./v3/online/discovery";
 import { inspectNotice } from "./v3/online/notice";
-import { LEGACY_VERSION, ONLINE_VERSION, type Intent } from "./v3/online/protocol";
+import { LEGACY_VERSION, ONLINE_VERSION, hasPassageTests, NINTH_VERSION, TENTH_VERSION, type Intent } from "./v3/online/protocol";
 
 export const intent: Intent = {
   version: LEGACY_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
@@ -69,16 +69,16 @@ export function asCurrent(file: Case) {
 
 export const adsPromise = "If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the website.";
 
-export function policyFile(text = adsPromise, related: string | null = null) {
+export function policyFile(text = adsPromise, related: string | null = null, version: typeof NINTH_VERSION | typeof TENTH_VERSION = ONLINE_VERSION) {
   const f = asCurrent(base());
-  f.intent = { ...intent, version: ONLINE_VERSION, choices: false, markers: false, repeat: false };
+  f.intent = { ...intent, version, choices: false, markers: false, repeat: false };
   const reviewVisit = (s: VisitStep, mode: Variant = "default") => {
     const v = clean(s, mode);
     v.detail = blankVisit(s.document, { role: s.role, page: s.page }, true).detail!;
     return v;
   };
   const visit = reviewVisit(step("notice"));
-  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail!, scope: true });
+  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail!, scope: true, passageTests: hasPassageTests(version) });
   f.discovery.push({ visit, path: "/privacy" });
   f.related = related;
   f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));

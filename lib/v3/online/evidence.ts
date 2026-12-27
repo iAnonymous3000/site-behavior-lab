@@ -8,8 +8,8 @@ import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
-import { analyticsPurpose, eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasContextRequests, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { passageOnly, analyticsPurpose, eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, hasNoticeScope, hasPassageTests, hasContextRequests, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { directRefusal, embeddedRefusal, partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -67,7 +67,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
-  if (visit.detail?.review?.additionalLinks) check(version === ONLINE_VERSION);
+  if (visit.detail?.review?.additionalLinks) check(hasNoticeScope(version));
   if (visit.detail?.review?.incompleteRoutes !== undefined) check(hasNetworkAccounting(version));
   if (visit.detail?.scrollMoved !== undefined) check(hasNetworkAccounting(version) && o.scroll !== null);
   const format = hasContextRequests(version) ? "online-context" : hasNetworkAccounting(version) ? "online" : "legacy";
@@ -141,8 +141,11 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
     }
     if (!hasContextRequests(version)) check(!visit.notice.statements.some(s => eighthKinds.includes(s.kind)));
     const { withheld, scope } = visit.notice;
-    if (scope) check(version === ONLINE_VERSION && !visit.notice.statements.length && withheld !== undefined);
-    if (version !== ONLINE_VERSION) {
+    if (!hasPassageTests(version)) {
+      check(!visit.notice.statements.some(passageOnly) && !withheld?.some(w => passageOnly(w.statement)));
+    }
+    if (scope) check(hasNoticeScope(version) && !visit.notice.statements.length && withheld !== undefined);
+    if (!hasNoticeScope(version)) {
       check(!visit.notice.statements.some(s => analyticsPurpose.test(s.quote)) &&
         !withheld?.some(w => analyticsPurpose.test(w.statement.quote)));
     }
@@ -156,7 +159,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
       }
       for (const item of withheld) {
         check(subjectMatches(item.statement.quote, partyKey(site)));
-        check(version === ONLINE_VERSION || item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);
+        check(hasNoticeScope(version) || item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);
         for (const { block, sha256 } of [item.passage, item.context]) {
           check(!blocks.has(block) || blocks.get(block) === sha256);
           blocks.set(block, sha256);

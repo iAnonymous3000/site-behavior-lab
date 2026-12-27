@@ -13,7 +13,7 @@ import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
 import { embeddedRefusal, partialBeaconFields, type Case, type Visit } from "./record";
 import { chooseControls } from "./schedule";
-import { ONLINE_VERSION } from "./protocol";
+import { hasNoticeScope } from "./protocol";
 import { disclosures } from "./disclosures";
 import { adScripts, analyticsScripts, flowFindings, flowMetric } from "./flow-findings";
 import { collectionEvidence } from "./collection";
@@ -543,7 +543,7 @@ export function analyze(bundle: Bundle) {
   const first = matrix.find(m => m.mode === "default" && m.document === "entry");
   const controls = controlSummary(file, all);
   const hostname = new URL(file.origin).hostname;
-  const source = disclosures(all, hostname, file.intent.version === ONLINE_VERSION, file.startedAt.slice(0, 10));
+  const source = disclosures(all, hostname, hasNoticeScope(file.intent.version), file.startedAt.slice(0, 10));
   const registration = federalRegistration(hostname.replace(/^www\./, ""));
   const recipients = inventory(hostname, all, registration);
   const government = publicService(hostname);

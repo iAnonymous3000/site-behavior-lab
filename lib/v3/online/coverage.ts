@@ -2,7 +2,7 @@ import type { Variant } from "../journey/plan";
 import { condition, DOCUMENT, supplementGaps, noticeCandidate, noticeCoverage, type Sample } from "./observations";
 import { noticeWarning } from "./notice";
 import { routesIncomplete } from "./collection";
-import { hasReview, ONLINE_VERSION, repeats } from "./protocol";
+import { hasReview, hasNoticeScope, repeats } from "./protocol";
 import type { Case } from "./record";
 import { chooseControls, followUp } from "./schedule";
 
@@ -79,11 +79,11 @@ export function coverage(file: Case, all: Sample[]) {
   else if (!notices.length || issues) {
     const gaps = candidates.filter(s => !notices.includes(s) || s.visit!.notice!.truncated);
     notice = add("Privacy notice", "incomplete", gaps.map(s => noticeGap(file, s)).join(" "), candidates);
-  } else notice = add("Privacy notice", "single", file.intent.version === ONLINE_VERSION
+  } else notice = add("Privacy notice", "single", hasNoticeScope(file.intent.version)
     ? notices.length + " identified. Only supported statements can be compared."
     : "Earlier study. Check the scope of the recorded text before relying on it.", notices);
   if (hasReview(file.intent.version)) {
-    const unread = supplementGaps(discovery, file.intent.version === ONLINE_VERSION);
+    const unread = supplementGaps(discovery, hasNoticeScope(file.intent.version));
     for (const kind of ["vendors", "cookie-notice"] as const) {
       const pages = discovery.filter(s => s.step.document === kind);
       const links = discovery.filter(s => s.visit?.detail?.review?.links.includes(kind));
