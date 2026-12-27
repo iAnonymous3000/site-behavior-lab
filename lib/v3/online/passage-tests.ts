@@ -4,6 +4,7 @@
  * coverage, while incomplete reads cannot create negative results. */
 import { response } from "../journey/findings";
 import type { JourneyRequest } from "../journey/evidence";
+import { inChoiceWindow } from "./collection";
 import { incomplete } from "./coverage";
 import { at, complete, count, ratio, type Metric, type Sample } from "./observations";
 import type { Visit } from "./record";
@@ -30,14 +31,14 @@ function requestBasis(sample: Sample, row: JourneyRequest): Basis {
       " at " + row.started + " ms · HTTP " + row.status };
 }
 
-function metric(samples: Sample[], select: (v: Visit, r: JourneyRequest) => boolean,
+function metric(samples: Sample[], select: (v: Visit, r: JourneyRequest) => boolean | null,
   eligible: (s: Sample) => boolean = () => true) {
   const rows = (v: Visit) => v.observed.requests.filter(r => r.kind === "ga4" && select(v, r));
   return count(samples, (v, s) => {
     if (!eligible(s)) return null;
     if (rows(v).some(r => r.owner === "page" && response(r))) return true;
     return incomplete(s) || v.observed.requests.some(r => r.kind === "ga4" &&
-      (!r.complete || r.owner === "unattributed" || (select(v, r) && r.delivery !== "blocked-csp" && !response(r)))) ? null : false;
+      (!r.complete || r.owner === "unattributed" || select(v, r) === null || (select(v, r) && r.delivery !== "blocked-csp" && !response(r)))) ? null : false;
   }, rows);
 }
 
@@ -88,10 +89,13 @@ export function fieldTest(rows: Sample[], quote: string) {
   const m = metric(at(rows, "default", "entry").filter(s => !s.diagnostic), (_, r) => r.fields.includes(field));
   const tests: Test[] = [["Default homepage visits with a " + field + " field and a GA4 response", m]];
   const { basis, named } = first(m);
+  const attempts = m.refs.filter(ref => ref.matches.some(r => !response(r)));
   return outcome(tests, {
-    status: decision(tests, basis, named), basis, question: "Was a nonempty " + field + " field recorded on a GA4 request?",
+    status: decision(tests, basis, named), basis, question: "Did a page-owned GA4 request with a nonempty " + field + " field receive a 2xx response?",
     assumption: "The GA4 parameter represents the named field and the responding Google Analytics domain is the intended recipient.",
-    counter: (basis && !named ? "Only a compatible endpoint was matched. Its onward destination is unknown. " : "") +
+    counter: (attempts.length ? "The field appeared on attempts without a 2xx response in " +
+      attempts.map(r => r.sample.id).join(", ") + ". " : "") +
+      (basis && !named ? "Only a compatible endpoint was matched. Its onward destination is unknown. " : "") +
       "A field can contain a placeholder. " + (m.tested - m.yes) + " covered visits had no such match."
   }, "The field value is withheld. Missing, encoded or unreadable fields cannot establish absence. A response may be cached.",
   "Check the request mapping and the recipient’s field configuration for these pages.");
@@ -105,12 +109,13 @@ export function choiceTest(rows: Sample[], quote: string, after: boolean) {
   const confirmed = (s: Sample) => state.confirmations.includes(s) && s.visit?.observed.after?.analytics === false;
   const saved = (s: Sample) => state.observed.includes(s) && s.visit?.observed.before?.analytics === false;
   const event = (r: JourneyRequest) => /page views/i.test(quote) ? r.events.includes("page_view") : r.events.length > 0;
-  const before = metric(choice, (v, r) => event(r) && v.observed.choice !== null && r.started < v.observed.choice,
-    s => s.visit!.observed.choice !== null);
-  const pending = metric(choice, (v, r) => event(r) && v.observed.choice !== null && v.observed.confirmed !== null &&
-    r.started >= v.observed.choice && r.started < v.observed.confirmed, confirmed);
-  const open = metric(choice, (v, r) => event(r) && v.observed.confirmed !== null &&
-    r.started >= v.observed.confirmed, confirmed);
+  const during = (window: "before" | "pending" | "confirmed") => (v: Visit, r: JourneyRequest) =>
+    event(r) && inChoiceWindow(v.observed, r.started, window);
+  const before = metric(choice, during("before"), s => s.visit!.observed.choice !== null);
+  const pending = metric(choice, during("pending"), confirmed);
+  const open = metric(choice, during("confirmed"), confirmed);
+  const tied = choice.some(s => s.visit?.observed.requests.some(r => r.kind === "ga4" && event(r) &&
+    (r.started === s.visit!.observed.choice || r.started === s.visit!.observed.confirmed)));
   const returned = metric(reopened, (_, r) => event(r), saved);
   const tests: Test[] = [["Before the choice", before], ["While awaiting confirmation", pending],
     ["After confirmation on the open page", open], ["On reopening", returned]];
@@ -120,10 +125,11 @@ export function choiceTest(rows: Sample[], quote: string, after: boolean) {
   const status = decision(after ? tests.slice(2) : tests.slice(0, 1), basis, after && !!positive?.named);
   return outcome(tests, {
     status, basis, question: after ? "Did a matching GA4 event receive a response after a verified refusal?" :
-      "Did a matching GA4 event start before the recorded choice?",
+      "Did a GA4 event with a 2xx response start before the recorded choice?",
     assumption: after ? "The saved analytics setting covers this event and the responding Google Analytics domain. Use request start time." :
       "The first recorded interaction is only a time boundary. No earlier consent state can be inferred from a missing choice.",
-    counter: state.summary + ". " + (after && basis && !positive?.named ? "A compatible route may be a local relay. " : "") +
+    counter: state.summary + ". " + (tied ? "A request and a boundary share a millisecond. Their order is unknown. " : "") +
+      (after && basis && !positive?.named ? "A compatible route may be a local relay. " : "") +
       "Check each window separately. A later quiet page cannot erase a prior event."
   }, "These counts require a page-owned event and a 2xx response. A refusal readback cannot establish legal consent, execution or later use.",
   "Match the saved category and event to the operator’s consent rules. Check the time of the request, confirmation and reopening.");

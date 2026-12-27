@@ -95,3 +95,35 @@ test("a time bound, matched parameter and named recipient require distinct evide
   visit.incompleteNetwork = true;
   assert.equal(read("ga-field").interpretation?.status, "inconclusive");
 });
+
+test("version 10 checks qualifications outside the quote and competing terms across the recorded text", () => {
+  const fieldAllowed = "We send page titles to Google Analytics.";
+  const far = "\n\nHeading\n\nBackground\n\nAnother paragraph\n\n";
+  for (const [text, kind, reason] of [
+    [statement + far + fieldAllowed, "ga-field", "competing"],
+    ["We may send your page title to Google Analytics 4 on the homepage." + far + statement, "ga-field", "competing"],
+    ["For visitors who opt out" + far + statement, "ga-field", "region"],
+    [statement + "\n\nThis section covers iOS only.", "ga-field", "exception"],
+    ["When you use our app" + far + statement, "ga-field", "exception"],
+    ["The _ga cookie lasts 90 days." + far + expiry, "ga-expiry", "competing"],
+    [refusal + far + "We send page views to Google Analytics even after you decline analytics cookies.", "ga-refusal", "competing"]
+  ] as const) {
+    const f = study(text);
+    field(f.profiles[0].visits[0]);
+    const bundle = openBundle(JSON.stringify(finish(f)));
+    const held = bundle.evidence.discovery[1].visit.notice?.withheld?.find(w => w.statement.kind === kind);
+    assert.equal(held?.reason, reason, text);
+    assert.notEqual(held!.passage.sha256, held!.context.sha256);
+    assert.doesNotMatch(JSON.stringify(bundle), /iOS only|We send page titles|We may send your page/);
+  }
+  for (const extra of ["Apps", "We never use Google Analytics to identify you.", "We use Google Analytics.",
+    "We send page locations to Google Analytics.", "We send page titles to our search engine.",
+    "The _ga cookie expires within 12 days."]) {
+    const f = study(statement + "\n\n" + extra);
+    field(f.profiles[0].visits[0]);
+    const bundle = finish(f);
+    assert.ok(bundle.evidence.discovery[1].visit.notice?.statements.some(d => d.kind === "ga-field"), extra);
+  }
+  const older = policyFile("Website privacy notice\n\nThis section covers iOS only.\n\nWe use Google Analytics.", null, NINTH_VERSION);
+  assert.equal(older.discovery[1].visit.notice?.statements[0]?.kind, "google-analytics-use");
+});

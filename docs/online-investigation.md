@@ -43,6 +43,8 @@ Seeing the cookie in storage alone cannot answer that question.
   for a specific site and two rounds cannot establish a normal range.
 - **What changed in these visits?** Reader `sbl-reader/2` shows each
   condition, page and time window. A request is grouped by its start.
+  If a request and a choice or confirmation fall in the same millisecond,
+  their order is unknown. The whole visit still shows the request.
   A response can arrive later or come from cache. Inspect the choice,
   confirmation and saved state separately from traffic. Whole-visit domain
   counts cannot identify a specific field or when it was sent. The report

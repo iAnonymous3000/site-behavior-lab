@@ -7,7 +7,7 @@ import { usable } from "./schedule";
 import { readbackMatches } from "./consent";
 import type { Variant } from "../journey/plan";
 import { response } from "../journey/findings";
-import { collectionEvidence } from "./collection";
+import { collectionEvidence, inChoiceWindow } from "./collection";
 import { requestCoverageGap } from "./coverage";
 import { condition, count, ratio, shown, type Metric, type Reference, type Sample } from "./observations";
 import type { Case, Visit } from "./record";
@@ -22,16 +22,20 @@ const available = (v: Visit, window: Window) =>
   (window !== "before" && window !== "pending" || v.observed.choice !== null) &&
   (window !== "pending" && window !== "confirmed" || v.observed.confirmed !== null);
 
-function select(sample: Sample, window: Window): Reference {
+function select(sample: Sample, window: Window): Reference & { tied?: boolean } {
   const v = sample.visit;
   if (!v || !available(v, window)) return { sample, matches: [] };
   const o = v.observed;
-  const inside = ({ started }: { started: number }) => window === "before" ? started < o.choice! :
-    window === "pending" ? started >= o.choice! && started < o.confirmed! :
-    window === "confirmed" ? started >= o.confirmed! : true;
+  let tied = false;
+  const inside = ({ started }: { started: number }) => {
+    if (window !== "before" && window !== "pending" && window !== "confirmed") return true;
+    const result = inChoiceWindow(o, started, window);
+    if (result === null) tied = true;
+    return result;
+  };
   const { matches, flows } = collectionEvidence(v);
   return { sample, matches: [...matches, ...o.requests.filter(r =>
-    r.kind === "account-flow" || r.kind === "stripe-signal")].filter(inside), flows: flows.filter(inside) };
+    r.kind === "account-flow" || r.kind === "stripe-signal")].filter(inside), flows: flows.filter(inside), tied };
 }
 
 const success = (ref: Reference) => !!ref.flows?.length || ref.matches.some(response);
@@ -40,7 +44,7 @@ function traffic(group: Sample[], window: Window) {
   const observed = group.filter(s => s.visit && available(s.visit, window)).length;
   const qualified = refs.filter(({ sample: s }) => s.usable && s.visit && available(s.visit, window));
   const direct = refs.filter(r => !r.sample.usable && success(r));
-  const tested = qualified.filter(r => success(r) || (!requestCoverageGap(r.sample) &&
+  const tested = qualified.filter(r => success(r) || (!r.tied && !requestCoverageGap(r.sample) &&
     r.matches.every(m => m.delivery === "blocked-csp")));
   const metric: Metric = { yes: tested.filter(success).length, tested: tested.length, planned: group.length, refs };
   const unanswered = refs.filter(r => r.matches.some(m => !response(m) && m.delivery !== "blocked-csp"));
@@ -48,13 +52,14 @@ function traffic(group: Sample[], window: Window) {
   const reasons = refs.flatMap(r => {
     const s = r.sample;
     const why = !s.usable ? s.reasons.join(", ") : !s.visit || !available(s.visit, window) ? "missing time boundary" :
-      requestCoverageGap(s) ? "incomplete network or routes" : !tested.includes(r) ? "no confirmed response" : "";
+      r.tied ? "request and boundary in the same millisecond" : requestCoverageGap(s) ? "incomplete network or routes" : !tested.includes(r) ? "no confirmed response" : "";
     return why ? [s.id + " (" + why + ")"] : [];
   });
-  const suffix = (unanswered.length ? " · attempts without 2xx in " + unanswered.map(r => r.sample.id).join(", ") : "") +
+  const suffix = (refs.some(r => r.tied) ? " · same millisecond as a boundary, order unknown" : "") +
+    (unanswered.length ? " · attempts without 2xx in " + unanswered.map(r => r.sample.id).join(", ") : "") +
     (blocked.length ? " · blocked by page policy in " + blocked.map(r => r.sample.id).join(", ") : "") +
     (direct.length ? " · 2xx also recorded in excluded " + direct.map(r => r.sample.id).join(", ") : "");
-  return { window, observed, usable: qualified.length, inconclusive: group.length - tested.length, metric, reasons,
+  return { window, observed, tied: refs.some(r => r.tied), usable: qualified.length, inconclusive: group.length - tested.length, metric, reasons,
     text: windows[window] + " " + ratio(metric) + suffix };
 }
 
@@ -71,11 +76,27 @@ function inventory(group: Sample[], host: string) {
       gap ? "outside responses unknown" : "no outside 2xx recorded") +
       (attempts.length ? " · attempts without 2xx at " + shown(attempts) : "");
   });
-  return { refs, sites, rows };
+  // Align inventory rows on exact destinations within this page and
+  // condition. Missing receipts have a lower bound only when the inventory
+  // is incomplete. Never treat a missing visit as a measured zero.
+  const targets = [...new Set(refs.flatMap(r => r.recipients.map(d => d.site)))].sort();
+  const details = targets.map(site => {
+    const evidence = refs.map(r => ({ ...r, recipients: r.recipients.filter(d => d.site === site) }));
+    const values = evidence.map(({ sample, recipients }) => {
+      const item = recipients[0];
+      const gap = !sample.usable || !sample.visit || sample.visit.incompleteNetwork;
+      if (!item && gap) return sample.id + " unknown";
+      const numbers = (item?.responses ?? 0) + " of " + (item?.attempts ?? 0);
+      return sample.id + " " + numbers + (gap ? " recorded (partial)" : "");
+    });
+    return { site, detail: site + " · " + values.join(", "), refs: evidence };
+  });
+  return { refs, sites, rows, details };
 }
 
 export const WINDOW_LIMIT = "Counts are visits with a 2xx response to a recognized analytics, ad, account or payment request, grouped by request start. A response may be cached. Outside domains cover the whole visit. Their counters cannot identify fields, purpose or server storage.";
 export const WINDOW_NEXT = "Compare the request times, response status and saved state in the cited visits. Check the complete recipient list for other traffic.";
+export const DESTINATION_COUNTS = "Outside destinations · 2xx responses out of attempts in each visit. Both counts cover the whole visit. Partial rows can miss responses.";
 export const READER = "sbl-reader/2";
 
 export function visitWindows(file: Case, samples: Sample[]) {
@@ -97,7 +118,7 @@ export function visitWindows(file: Case, samples: Sample[]) {
       [reopened ? "return" : later ? "later" : step.role === "page" ? "page" : "whole"];
     const cells = parts.map(w => traffic(group, w));
     // A missing boundary must not make an observed response disappear.
-    if (change && cells.some(c => c.observed < group.length)) cells.push(traffic(group, "whole"));
+    if (change && cells.some(c => c.tied || c.observed < group.length)) cells.push(traffic(group, "whole"));
     const outside = inventory(group, host);
     const gaps = [...new Set(cells.flatMap(c => c.reasons))];
     const persistent = count(group, v => v.after ? v.after.persistent > 0 : null);

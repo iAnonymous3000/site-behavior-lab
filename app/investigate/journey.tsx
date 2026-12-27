@@ -79,7 +79,8 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
   const since = o.confirmed !== null && row.started >= o.confirmed ? row.started - o.confirmed : null;
   return <article className={s.traceRow} data-match={highlight || undefined}>
     <div className={s.kicker}>#{row.position} · {time(row.started)} · {row.owner}
-      {since !== null && " · " + time(since) + " after confirmation"}</div>
+      {since === 0 ? " · same millisecond as confirmation, order unknown" :
+        since !== null && " · " + time(since) + " after confirmation"}</div>
     <h5>{CHANNEL[row.kind]} · <bdi>{row.destination}</bdi> · {row.method} {row.status ?? "status unknown"}</h5>
     <p>{row.sameSite ? "Same site" : "Third party"} · {row.delivery === "blocked-csp" ? "Blocked by page policy" : row.delivery} · response observed {time(row.responded)}
       {!row.complete && " · decoding incomplete"}</p>

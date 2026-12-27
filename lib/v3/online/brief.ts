@@ -50,7 +50,6 @@ export function traces(sample: Sample, host: string) {
     }
     const started = f?.started ?? r!.started;
     const o = v.observed;
-    const after = (time: number | null) => time !== null && started >= time;
     return {
       visit: sample.id, position, started, destination, thirdParty: isThirdParty(host, destination),
       method: f?.method ?? r!.method, status: f?.status ?? r!.status,
@@ -60,7 +59,8 @@ export function traces(sample: Sample, host: string) {
       script: f?.script ?? false, fields: unique([...(f?.fields ?? []), ...(detail?.b.categories ?? []), ...(r?.fields ?? [])]),
       partialFields: detail?.b.complete === false || r?.complete === false,
       pageMatch: f?.pageMatch ?? false, events: r?.events ?? [],
-      afterConfirmation: after(o.confirmed), afterScroll: after(o.scroll),
+      afterConfirmation: o.confirmed !== null && started > o.confirmed,
+      afterScroll: o.scroll !== null && started >= o.scroll,
       chain, pointers, usable: sample.usable
     };
   });

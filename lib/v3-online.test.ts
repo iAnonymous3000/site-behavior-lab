@@ -3204,6 +3204,37 @@ test("a confirmed response on the open page and quiet returns stay separate in e
   }
 });
 
+test("the reader keeps the request when a millisecond tie prevents ordering it", () => {
+  for (const boundary of ["choice", "confirmed"] as const) {
+    const file = asCurrent(declineCase());
+    for (const p of file.profiles) if (p.variant === "analytics-off") {
+      const settings = p.visits[0];
+      const r = settings.observed.requests[1];
+      r.started = settings.observed[boundary]!;
+      r.responded = settings.recipients[0].firstResponse = 6850;
+      settings.recipients[0].afterDecision = 1;
+    }
+    const bundle = openBundle(JSON.stringify(seal(file)));
+    const report = analyze(bundle);
+    const visit = report.visitor!.windows.find(w => w.mode === "analytics-off" && w.step.role === "settings")!;
+    assert.equal(visit.cells.find(c => c.window === "pending")!.inconclusive, 2);
+    assert.equal(visit.cells.find(c => c.window === (boundary === "choice" ? "before" : "confirmed"))!.inconclusive, 2);
+    assert.equal(visit.cells.find(c => c.window === "whole")!.metric.yes, 2);
+    const study = studyView(bundle, "cited");
+    const rows = study.traces.filter(t => t.started === (boundary === "choice" ? 6200 : 6500));
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every(t => !t.afterConfirmation && t.answered));
+    assert.match(report.visitor!.answer, /same millisecond/);
+    assert.match(markdown(bundle, report), /same millisecond/);
+    if (boundary === "confirmed") {
+      assert.doesNotMatch(report.headline.answer, /After confirmation, the still-open page/);
+      const html = renderTsxComponent("app/investigate/online-report.tsx", "OnlineReport", { bundle });
+      assert.doesNotMatch(html, /0\.000 s after confirmation/);
+      assert.match(html, /Order unknown/);
+    }
+  }
+});
+
 test("outside domains retain a citation on every page under GPC without leaking through reduced views", () => {
   const f = policyFile("We retain analytics data for 12 months.", "/info");
   for (const p of f.profiles) for (const v of p.visits) {

@@ -131,10 +131,40 @@ const held = object({ statement: readQuote, passage: anchor, context: anchor,
 export const explainScope = (reason: Reason) => scopeReasons[reason];
 
 function passageQualifier(line: string, date: ReturnType<typeof statedDate>) {
+  if (/^(?:for (?:visitors|users|customers) who (?:opt out|opt in|give consent|decline cookies)|(?:for |details for )?job applicants)\s*[:.]?$/i.test(line)) return "region";
+  if (/^(?:this (?:section|policy|notice) (?:covers|applies to|describes)|when you use|for) (?:only )?(?:(?:our|the) )?(?:(?:ios|android)(?: apps?)?|(?:mobile )?(?:apps?|applications?))(?: only)?\s*[:.]?$/i.test(line) ||
+      /^(?:ios|android|(?:mobile )?apps?) only\s*[:.]?$/i.test(line)) return "exception";
   if (/^(?:site navigation|navigation|search results|related (?:pages|links)|menu|footer|other (?:products|services)|mobile applications?)\s*[:.]?$/i.test(line) ||
       /\b(?:see|read|review|subject to|described in|for) (?:the |our )?(?:(?:linked|separate|additional) )?(?:exclusions?|exceptions?|special provisions?)\b/i.test(line) ||
       (!date && /^(?:last )?(?:updated|effective)(?: on| date)?[: \t]/i.test(line))) return "exception";
   return null;
+}
+
+// V10 vetoes only. The competing text is never quoted, stored as a
+// value or treated as an affirmative finding. Keep the block digest so
+// the user can inspect the two passages together in their own copy.
+function competingTerm(statement: Statement, line: string) {
+  const { kind, quote } = statement;
+  if (!/\b(?:_ga|google analytics)\b/i.test(line)) return false;
+  if (kind === "ga-expiry") {
+    const maximum = Number(/\b(\d+) days/i.exec(quote)![1]);
+    for (const match of line.matchAll(/\bthe _ga cookie (?:lasts(?: for)?|expires (?:in|after)) (\d{1,6}) days\b/gi)) {
+      if (Number(match[1]) > maximum) return true;
+    }
+  }
+  if (kind === "ga-field" || kind === "ga-refusal" || kind === "ga-consent") {
+    for (const match of line.matchAll(/\bwe (?:(?:also|do|may|will|can|sometimes) )?send (?:the |your )?(page (?:titles?|urls?|locations?|views)|events) to google analytics(?: 4)?\b/gi)) {
+      const item = match[1];
+      if (kind === "ga-field") {
+        if (/^page (?:title|url|location)/i.test(item) && /title/i.test(item) === /title/i.test(quote)) return true;
+      } else if (/^(?:page views|events)$/i.test(item)) {
+        const rest = line.slice(match.index + match[0].length, match.index + match[0].length + 96);
+        if (kind === "ga-refusal" ? /^ (?:even )?(?:after|when|if) you (?:reject|decline|disable|opt out)/i.test(rest) :
+          /^ (?:even )?(?:before|until) you (?:give )?consent/i.test(rest)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean, passageTests: boolean) {
@@ -186,6 +216,10 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
     if (scope && (!reason || scope.reason === "example")) { reason = scope.reason; context = scope.block - 1; }
     const other = opposite(statement.kind);
     if (other) { reason = "competing"; context = other.block; }
+    if (passageTests && !reason && statement.kind in tenth) {
+      const conflicting = lines.findIndex(line => competingTerm(statement, line));
+      if (conflicting !== -1) { reason = "competing"; context = conflicting; }
+    }
     if (repeats) reason ??= "repeated";
     if (!reason && !eligible.some(s => s.kind === statement.kind)) reason = "competing";
     if (reason) withheld.push({ statement, reason, passage: point(block), context: point(context) });

@@ -20,7 +20,8 @@ export function timeline(all: Sample[]) {
     const paired = oldIdentifier(v);
     const first = paired[0] ?? preceding.find(r => r.events.includes("page_view")) ?? preceding[0];
     const pause = rows.find(r => (r.kind === "ga4" || r.kind === "other-beacon") &&
-      o.confirmed !== null && o.scroll !== null && r.started >= o.confirmed && r.started < o.scroll);
+      o.confirmed !== null && o.scroll !== null && r.started > o.confirmed && r.started < o.scroll);
+    const tied = rows.filter(r => beacon(r) && r.started === o.confirmed);
     const selection = rows.find(r => field(v, r));
     const beforeSave = rows.filter(r => r !== selection && beacon(r) && o.save !== null && o.choice !== null &&
       r.started >= o.choice && r.responded !== null && r.responded < o.save);
@@ -46,8 +47,10 @@ export function timeline(all: Sample[]) {
       ...(beforeSave.length ? [stage("Between choice and Save", beforeSave[0].started, describe(beforeSave), batch(beforeSave))] : []),
       ...(o.save !== null ? [stage("Save", o.save, "Save action started")] : []),
       ...(pending.length ? [stage("Before confirmation", pending[0].started,
-        "Collection requests started after the choice and before confirmation · " + pending.length, batch(pending))] : []),
+        "Collection requests from the recorded choice time until just before confirmation · " + pending.length, batch(pending))] : []),
       ...(o.confirmed !== null ? [stage("Confirmation", o.confirmed, "Interface changed and a refusal cookie was read back")] : []),
+      ...(tied.length ? [stage("Order unknown", o.confirmed,
+        "Request start and confirmation in the same millisecond", batch(tied))] : []),
       ...(pause ? [stage("Before scrolling", pause.started, "Collection request after confirmation", pause)] : []),
       ...(o.scroll !== null ? [stage("Scroll", o.scroll, v.detail?.scrollMoved === false
         ? "The page did not scroll" : !o.bottom ? "Scroll attempted" : v.detail?.scrollMoved

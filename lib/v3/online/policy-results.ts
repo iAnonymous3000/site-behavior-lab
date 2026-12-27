@@ -194,6 +194,19 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
         ? qualifying(saved, (_, r) => r.kind === "ga4" && r.owner !== "frame", true) : null;
       const tests: Tests = [[cookies ? "_ga response headers" : "Analytics scripts", m], ["_ga on reopening", old]];
       if (ga) tests.push(["GA4 responses outside frames", ga]);
+      // "Use" is broader than sending events. Show both time windows,
+      // without treating event traffic as proof of how it was used.
+      if (ga && /use google analytics/i.test(quote)) {
+        const events = choiceTest(rows, quote, true);
+        const reading = events.interpretation;
+        return {
+          ...events, ...evidence([...events.tests, ...tests]),
+          answer: events.answer + " On reopening, GA4 responses outside embedded frames · " + ratio(ga) +
+            ". Selected analytics script responses · " + ratio(m) + ". _ga in the reopened browser · " + ratio(old) + ".",
+          interpretation: { ...reading, status: reading.basis ? "observed" : reading.status === "not-tested" ? "not-tested" : "inconclusive",
+            assumption: "An event can be relevant to the stated use. Its purpose and the category this setting covers require separate verification." }
+        };
+      }
       return compare((cookies ? "_ga response headers" : "Selected analytics script responses") +
         " on reopening with a confirmed refusal · " + ratio(m) + ". _ga in the reopened browser · " + ratio(old) + "." +
         (ga ? " GA4 responses outside embedded frames · " + ratio(ga) + "." : ""),
@@ -234,6 +247,9 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       const adsClaim = kind === "ad-use";
       const m = adsClaim ? flowMetric(entry, f => !f.via && (adEvent(f) || ads(f))) : qualifying(entry, (_, r) => r.kind === "ga4");
       const tests: Tests = [[adsClaim ? "Selected advertising routes" : "GA4 responses", m]];
+      if (!adsClaim && /google analytics/i.test(quote)) {
+        tests.push(["Google tag with an Analytics ID", flowMetric(entry, f => !f.via && f.route === "google-analytics-tag")]);
+      }
       if (!adsClaim && entry.some(s => s.visit?.detail?.review?.contexts !== undefined)) {
         tests.push(["Matomo, Plausible or Umami compatible event responses", flowMetric(entry, measurement, true)]);
       }
