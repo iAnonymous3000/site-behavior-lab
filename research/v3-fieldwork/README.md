@@ -765,6 +765,19 @@ node node_modules/typescript/bin/tsc -p tsconfig.test.json
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/claim-rehearsal.mjs verify research/v3-fieldwork/model-rehearsal-2026-12-27.json
 ```
 
+The two December receipts retain the runner hashes used for collection
+in [this source revision](https://github.com/iAnonymous3000/site-behavior-lab/tree/d58d4b55816194ae7a26fafa15f953ae6073eac1/scripts).
+Only their exact published bytes select those historical hashes during
+offline verification. The verifier checks the other source hashes and
+rebuilds the questions, tool results, prompts, registrations and scores.
+It never runs an old collector. Reformatting a receipt changes its digest.
+
+New registrations bind the current runners and their shared HTTP helpers.
+One deadline covers the headers and body of each local model request.
+Responses must be valid UTF-8 JSON with unique keys and fit in 256 KiB
+after decoding. A failed setup stops collection. An unreadable trial
+counts as a failure in the original denominator.
+
 To repeat collection, use a loopback-only, cloud-disabled Ollama
 0.40.21 service on port 41927 with both recorded model digests already
 installed. Run `freeze PLAN`, `collect PLAN RUN` and `score RUN RECEIPT`

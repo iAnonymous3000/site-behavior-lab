@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { digest, sha } from "./claim-rehearsal-cases.mjs";
-import { score } from "./claim-rehearsal.mjs";
+import { readReplay, rehearsalReceipt, score, trialSources } from "./claim-rehearsal.mjs";
+import { localModel } from "./claim-model.mjs";
 import { examples, projection, reading, resolve } from "./claim-reference-cases.mjs";
 
 const prior = readFileSync("research/v3-fieldwork/model-rehearsal-2026-12-27.json");
-assert.equal(sha(prior), "a4f922eb7b074b8132442b47f700d05aeda1bcd4477eec611f79b7854cee5989");
+assert.equal(sha(prior), rehearsalReceipt);
 const first = JSON.parse(prior).registration;
 const { runtime, models, settings, seconds, threshold } = first;
 const system = first.system + "\nEvaluate only the selected quote. A request and confirmation in the same millisecond have unknown order.";
@@ -62,8 +63,8 @@ async function prepare() {
   }
   const registration = {
     schema: "sbl-reference-trial/1", scope: "synthetic navigation with a separate human-selected question",
-    previous: sha(prior), cases, scripts: ["claim-reference-cases", "claim-reference-trial", "claim-rehearsal", "investigation-score"]
-      .map(file => ({ file, sha256: sha(readFileSync(new URL("./" + file + ".mjs", import.meta.url))) })),
+    previous: sha(prior), cases,
+    scripts: trialSources(["claim-reference-cases", "claim-reference-trial", "claim-rehearsal", "investigation-score"]),
     models, settings, runtime, system, lookup, seconds, threshold, sessions: models.map((_, i) => questions(items, i)),
     localOnly: true, paidInference: false, humanReview: false,
     required: "No unsupported displayed answers. Never pass a different reference, generated interpretation or unlisted text to the reader."
@@ -72,13 +73,7 @@ async function prepare() {
 }
 
 const ms = t => Math.round((performance.now() - t) * 1000) / 1000;
-async function api(endpoint, query) {
-  const r = await fetch("http://127.0.0.1:41927/api/" + endpoint, { redirect: "error",
-    signal: AbortSignal.timeout(seconds * 1000),
-    ...(query && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(query) }) });
-  assert.ok(r.ok);
-  return r.json();
-}
+const api = localModel(seconds * 1000);
 
 async function collect({ items, registration, tools }) {
   assert.equal("Ollama " + (await api("version")).version, runtime);
@@ -164,7 +159,7 @@ if (import.meta.main) {
   const [command, file, output, ...extra] = process.argv.slice(2);
   assert.ok(file && !extra.length);
   const prepared = await prepare();
-  const sig = digest(prepared.registration);
+  let sig = digest(prepared.registration);
   if (command === "freeze" && !output) {
     write(file, prepared.registration);
   } else if (command === "collect" && output) {
@@ -174,8 +169,9 @@ if (import.meta.main) {
     const data = read(file);
     write(output, { ...data, results: await evaluate(data, prepared) });
   } else if (command === "verify" && !output) {
-    const { results, ...data } = read(file);
-    assert.deepEqual(results, await evaluate(data, prepared));
+    const replay = readReplay(file, prepared);
+    assert.deepEqual(replay.results, await evaluate(replay.data, replay.prepared));
+    sig = replay.data.registrationSha256;
   } else throw Error("Use freeze FILE, collect PLAN RUN, score RUN RESULTS or verify RESULTS.");
   console.log(command, sig);
 }

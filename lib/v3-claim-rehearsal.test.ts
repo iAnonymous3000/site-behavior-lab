@@ -11,6 +11,62 @@ const verify = (file: string) => spawnSync(process.execPath, [
   "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "scripts/claim-rehearsal.mjs", "verify", file
 ], { encoding: "utf8" });
 
+test("local model requests bound the whole reply, including a stalled body and non-2xx responses", async t => {
+  const { localModel } = require(join(process.cwd(), "scripts/claim-model.mjs")) as {
+    localModel: (ms: number) => (endpoint: string, query?: object) => Promise<unknown>;
+  };
+  const api = localModel(5000);
+  const cap = 256 * 1024;
+  let cancelled = 0;
+  const stream = (length: number) => new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(length)); },
+    cancel() { cancelled++; }
+  });
+  let response = new Response('{"done":true}'.padEnd(cap));
+  const signals: AbortSignal[] = [];
+  const stub = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "http://127.0.0.1:41927/api/" + (init.method ? "chat" : "tags"));
+    assert.equal(init.redirect, "error");
+    signals.push(init.signal!);
+    return response;
+  });
+  assert.deepEqual(await api("chat", { stream: false }), { done: true });
+  response = new Response(stream(1), { headers: { "content-length": String(cap + 1) } });
+  await assert.rejects(api("tags"), /262144-byte response limit/);
+  response = new Response(stream(cap + 1));
+  await assert.rejects(api("chat", {}), /262144-byte response limit/);
+  response = new Response(stream(1), { status: 503 });
+  await assert.rejects(api("tags"), /HTTP 503/);
+  assert.equal(cancelled, 3);
+  response = new Response('{"done":true,"done":false}');
+  await assert.rejects(api("chat", {}), /duplicate-key/);
+  response = new Response(stream(1));
+  await assert.rejects(localModel(15)("tags"), { name: "TimeoutError" });
+  assert.ok(signals.at(-1)?.aborted);
+  await assert.rejects(api("other"), /Unexpected local model operation/);
+  assert.equal(stub.mock.callCount(), 6);
+});
+
+// Exercise current-plan verification separately from the two immutable
+// receipts. Reuse answers in temporary test fixtures only, without inference.
+function fixtureWithCurrentPlan(folder: string, original: string, script: string, key: "scripts" | "scorer") {
+  const file = join(folder, "plan.json");
+  const frozen = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "scripts/" + script + ".mjs", "freeze", file
+  ], { encoding: "utf8" });
+  assert.equal(frozen.status, 0, frozen.stderr);
+  const current = JSON.parse(readFileSync(file, "utf8"));
+  const archive = JSON.parse(readFileSync(original, "utf8"));
+  assert.deepEqual(current, { ...archive.registration, [key]: current[key] });
+  const pins = new Map(current[key].map((row: { file: string; sha256: string }) => [row.file, row.sha256]));
+  for (const name of ["claim-model", "http-response", script]) {
+    const bytes = readFileSync(join("scripts", name + ".mjs"));
+    assert.equal(pins.get(name), createHash("sha256").update(bytes).digest("hex"));
+  }
+  return { ...archive, registration: current,
+    registrationSha256: createHash("sha256").update(JSON.stringify(current)).digest("hex") };
+}
+
 test("synthetic comparison replays the frozen tools, inputs, answers and scores offline", () => {
   const bytes = readFileSync(receipt);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), "a4f922eb7b074b8132442b47f700d05aeda1bcd4477eec611f79b7854cee5989");
@@ -45,8 +101,12 @@ test("missing attempts, exchanged answers, changed citations and fabricated huma
   const folder = mkdtempSync(join(tmpdir(), "sbl-replay-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const candidate = join(folder, "candidate.json");
+  const fixture = fixtureWithCurrentPlan(folder, receipt, "claim-rehearsal", "scorer");
+  writeFileSync(candidate, JSON.stringify(fixture));
+  const control = verify(candidate);
+  assert.equal(control.status, 0, control.stderr);
   for (const mutation of ["missing", "swapped", "cite", "human"]) {
-    const data = JSON.parse(readFileSync(receipt, "utf8"));
+    const data = structuredClone(fixture);
     switch (mutation) {
       case "missing": data.runs[0].rows.pop(); break;
       case "swapped": [data.lab[0].answer, data.lab[1].answer] = [data.lab[1].answer, data.lab[0].answer]; break;
@@ -93,8 +153,12 @@ test("substituting a reference or reinterpreting a withheld selection fails inde
   const folder = mkdtempSync(join(tmpdir(), "sbl-refs-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const candidate = join(folder, "candidate.json");
+  const fixture = fixtureWithCurrentPlan(folder, references, "claim-reference-trial", "scripts");
+  writeFileSync(candidate, JSON.stringify(fixture));
+  const control = verifyReferences(candidate);
+  assert.equal(control.status, 0, control.stderr);
   for (const change of ["reference", "interpretation", "target"]) {
-    const data = JSON.parse(readFileSync(references, "utf8"));
+    const data = structuredClone(fixture);
     const row = data.runs[0].rows.find((r: {method: string; answer: { verdict: string }}) =>
       r.method === "combined" && r.answer.verdict !== "abstain");
     if (change === "reference") row.reference = "none";
@@ -108,5 +172,17 @@ test("substituting a reference or reinterpreting a withheld selection fails inde
     const check = verifyReferences(candidate);
     assert.equal(check.status, 1, change);
     assert.match(check.stderr, /AssertionError/, change);
+  }
+});
+
+test("a re-encoded file cannot select either historical collection plan", t => {
+  const folder = mkdtempSync(join(tmpdir(), "sbl-reencoded-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, "reformatted.json");
+  for (const [source, replay] of [[receipt, verify], [references, verifyReferences]] as const) {
+    writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(source, "utf8"))));
+    const trial = replay(file);
+    assert.equal(trial.status, 1);
+    assert.match(trial.stderr, /AssertionError/);
   }
 });
