@@ -7,7 +7,6 @@ import { challengeRequired } from "./static-smoke-checks.mjs";
 // The static browser test exercises both a refused entry and a synthetic
 // two-page study. The separate loopback rehearsal also measures real visits.
 function stopped(intent) {
-  assert.equal(intent.version, "sbl-online/10");
   const visit = {
     detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
@@ -131,6 +130,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       if (url.href === api + "/api/v3/investigate" && request.method() === "POST") {
         starts++;
         const { turnstileToken, ...intent } = request.postDataJSON();
+        assert.equal(intent.version, "sbl-online/10");
         assert.equal(intent.origin, "https://example.org");
         assert.ok(intent.authorized);
         assert.equal(intent.choices, mode === "ready");
