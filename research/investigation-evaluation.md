@@ -113,9 +113,11 @@ same recording. They are not independent sites.
 
 ## Replay the saved receiver observations offline
 
-Download the [December 25 archive](https://sitebehavior.org/verification/receiver-2026-12-25.json.gz)
-and [December 26 archive](https://sitebehavior.org/verification/receiver-2026-12-26.json.gz)
-or use the files under `public/verification`. Both contain controlled
+Download [protocol 7](https://sitebehavior.org/verification/receiver-2026-12-25.json.gz),
+[protocol 8](https://sitebehavior.org/verification/receiver-2026-12-26.json.gz),
+[protocol 9 core](https://sitebehavior.org/verification/receiver-2026-12-26-v9.json.gz)
+and [protocol 9 extensions](https://sitebehavior.org/verification/receiver-2026-12-26-v9-extensions.json.gz)
+or use the files under `public/verification`. All contain controlled
 loopback results. Even when the test data names a real provider, that
 provider received no test visit. No reviewer identity or personal study
 is included. Never use these development recordings as held-out cases.
@@ -136,6 +138,18 @@ the corresponding item in `receiver.rows`. In the `contexts` scenario at
 visits 4 and 5, a server count of one and no successful `page_view` request
 in the December 25 record gives an unknown result. The December 26
 record has a 204 response in each. The browser did not identify the sender.
+
+The two December 26 runs use different fixture sources and identical
+core evaluator source. [Protocol 9](https://github.com/iAnonymous3000/site-behavior-lab/tree/8c28065b3e9f8c362bd20678a20ec0966a81d106)
+has 13 core scenarios with 254 visits, 181 positive count matches, 1,851
+matching zeros, 324 header checks and 96 comparison groups. The four
+extensions are a separate recount of 59 visits with 54 positive and 438
+zero matches, 112 header checks and 26 groups. The partial-fields case
+adds Clarity and Zaraz counters to the usual eight. The other three cover
+a frame, shadow root and directory. All 17 synthetic studies were included.
+There are no private case files or coordinator records in these downloads.
+Run `python3 -IS scripts/verify-receiver-samples.test.py` to exercise
+the rejection checks. A replay only describes the named recorded build.
 
 The verifier groups selected events directly from the raw visit records.
 The separate [reader test](../lib/v3-validation-results.test.ts) compares

@@ -5,7 +5,7 @@ import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger
 import { sitePagesBasePath } from "@/lib/site-url";
 import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample, receiverReplay } from "./validation-data";
+import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -86,6 +86,7 @@ function ControlledChecks() {
   const online = onlineSample();
   const prior = previousOnlineSample();
   const replay = receiverReplay();
+  const { core, extensions } = currentReplay();
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
   const counted = visits.reduce((n, v) => n + v.counted, 0);
@@ -118,31 +119,34 @@ function ControlledChecks() {
         Launch order and elapsed times can vary.</p>
     </details>
     <h3>Did the online investigation record what reached the test server?</h3>
-    <p>On December 26, 2026, <code>{online.protocol}</code> recorded{" "}
-      <strong>{online.observed.pageViews} of {online.received.pageViews} page views</strong> received by the test server.
-      The previous run on December 25 with <code>{prior.protocol}</code> recorded{" "}
-      {prior.observed.pageViews} of {prior.received.pageViews}.</p>
-    <p>Both missing requests came from a dedicated worker, code running separately from the page.
-      The new reader can show the responses. The test page tells us what sent them.
-      The browser evidence alone leaves the sender unknown.</p>
-    <p>We checked eight request types on each of {online.visits} visits to controlled pages.
-      Of {online.routeChecks.toLocaleString("en-US")} counts, {online.matchingNonzero} agreed
-      on a positive number and {online.matchingZeros.toLocaleString("en-US")} agreed on zero.
-      The pages were designed for these checks. Their results cannot establish a field error rate.</p>
+    <p>Current collector · <code>{replay.producer}</code>. Latest saved replay · <code>{replay.latestReplay}</code>.
+      The 13 core scenarios used {core.visits} controlled visits per run.</p>
+    <ul>{[prior, online, core].map(run => <li key={run.protocol}>
+      <code>{run.protocol}</code> · <strong>{run.observed.pageViews} of {run.received.pageViews} page views</strong> recorded ·{" "}
+      {run.matchingNonzero} nonzero and {run.matchingZeros.toLocaleString("en-US")} zero counts matched ·{" "}
+      {run.gaps.length} differences
+    </li>)}</ul>
+    <p>The December 25 run missed two page views from a dedicated worker. Both December 26 runs
+      include the responses. Only the test page identifies their sender. Versions 8 and 9 used
+      different fixture code and the same core evaluator.</p>
+    <p>The four extra version 9 cases cover a same-origin frame, an open shadow root,
+      a notice directory and partially read fields. Across {extensions.visits} separate visits,{" "}
+      {extensions.matchingNonzero} nonzero and {extensions.matchingZeros} zero counts matched.
+      The last case adds two counters. These checks cannot establish a field error rate.</p>
     <details className="method-repeats">
-      <summary>Recheck both runs without installing the Lab</summary>
-      <p>Each download pairs 13 synthetic studies with the receiving server’s counters.
-        The server and scanner share visit numbers. In the <code>contexts</code> scenario,
-        compare visits 4 and 5. In each run the server counted one page view on each visit.
-        The earlier browser record was incomplete for both.</p>
+      <summary>Recheck the recordings without installing the Lab</summary>
+      <p>Each download pairs synthetic studies with server counters. The two records share
+        visit numbers. In the core <code>contexts</code> scenario, compare visits 4 and 5.
+        The server counted one page view on each visit. The version 7 browser record
+        was incomplete for both.</p>
       <nav className="method-links" aria-label="Controlled receiver recordings">
-        {replay.archives.map(archive => <a key={archive.date} href={new URL(archive.url).pathname} download>
-          {archive.date} · compressed JSON ({Math.ceil(archive.bytes / 1024)} KiB)
+        {replay.archives.map(archive => <a key={archive.id} href={new URL(archive.url).pathname} download>
+          {archive.date} · {archive.id} · compressed JSON ({Math.ceil(archive.bytes / 1024)} KiB)
         </a>)}
         <a href={replay.verifier} rel="noreferrer">Inspect the Python verifier</a>
       </nav>
-      <p>Save the verifier beside both downloads. From that directory run{" "}
-        <code>python3 -I -S verify-receiver-samples.py .</code> It checks both file digests,
+      <p>Save the verifier beside all four downloads. From that directory run{" "}
+        <code>python3 -I -S verify-receiver-samples.py .</code> It checks the file digests,
         then compares each visit offline. This checks the recorded counts.
         It cannot establish that the collector captured every event.</p>
     </details>

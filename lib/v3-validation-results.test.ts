@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import React from "react";
+import { ONLINE_VERSION } from "./v3/online/protocol";
 import { analyze } from "./v3/online/analysis";
 import { openDownload } from "./v3/online/evidence";
 import { summarizeRepeatabilitySnapshot } from "./v3-repeatability-snapshot";
@@ -113,14 +114,24 @@ test("agent validation separates field accuracy from constructed cases and repla
   }
 });
 
-test("published visitor counts replay from both sets of original loopback studies and socket receipts", async () => {
+test("published visitor counts replay from every named set of loopback studies and socket receipts", async () => {
   const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
-  const { priorOnlineReceiver, onlineReceiver, receiverReplay } = await route.GET().json();
+  const { priorOnlineReceiver, onlineReceiver, receiverReplay, replayResults, fieldAccuracy } = await route.GET().json();
+  assert.equal(fieldAccuracy, null);
   assert.equal(receiverReplay.format, "sbl-loopback-replay/1");
-  assert.equal(receiverReplay.archives.length, 2);
-  for (const [index, archive] of receiverReplay.archives.entries()) {
-    const expected = index ? onlineReceiver : priorOnlineReceiver;
-    const file = "public/verification/receiver-" + archive.date + ".json.gz";
+  assert.equal(receiverReplay.producer, ONLINE_VERSION);
+  assert.equal(receiverReplay.latestReplay, replayResults.core.protocol);
+  assert.equal(replayResults.sameFixture, false);
+  assert.equal(replayResults.sameCoreEvaluator, true);
+  const recordings = new Map([
+    ["v7-core", priorOnlineReceiver], ["v8-core", onlineReceiver],
+    ["v9-core", replayResults.core], ["v9-extensions", replayResults.extensions]
+  ]);
+  assert.deepEqual(receiverReplay.archives.map((a: { id: string }) => a.id).sort(), [...recordings.keys()].sort());
+  for (const archive of receiverReplay.archives) {
+    const expected = recordings.get(archive.id)!;
+    assert.equal(archive.protocol, expected.protocol);
+    const file = "public" + new URL(archive.url).pathname.replace(/^.*\/verification\//, "/verification/");
     assert.ok(new URL(archive.url).pathname.endsWith(file.slice("public".length)));
     const bytes = readFileSync(file);
     assert.equal(bytes.length, archive.bytes);
@@ -154,19 +165,23 @@ test("published visitor counts replay from both sets of original loopback studie
           const i = slots.indexOf(s);
           assert.equal(receiver.rows[i].visit, i + 1);
           const row = receiver.rows[i];
-          return row.pageViews || row.scrolls || row.frame || row.page || row.worker || row.pixel || row.conversion;
+          return row.pageViews || row.scrolls || row.frame || row.page || row.worker || row.pixel || row.conversion ||
+            (id === "partial-fields" && (row.clarity || row.zaraz));
         });
         assert.equal(metrics.collection.tested, covered.length);
         assert.equal(metrics.collection.yes, positive.length);
         comparisons++;
         if (id === "contexts" && mode === "dnt") {
           const { planned, tested, yes } = metrics.pageView;
-          assert.deepEqual([planned, tested, yes], index ? [2, 2, 2] : [2, 0, 0]);
+          assert.deepEqual([planned, tested, yes], archive.id === "v7-core" ? [2, 0, 0] : [2, 2, 2]);
         }
       }
       assert.equal(JSON.stringify(original), text);
     }
-    assert.ok(subjects.has("contexts"));
+    if (archive.id === "v9-extensions") {
+      assert.deepEqual([...subjects].sort(), ["directory", "frame-banner", "partial-fields", "shadow-banner"]);
+      assert.deepEqual([totals.visits, totals.matchingNonzero, totals.matchingZeros, totals.routeChecks], [59, 54, 438, 492]);
+    } else assert.ok(subjects.has("contexts"));
     assert.equal(subjects.size, totals.scenarios);
     assert.equal(visits, totals.visits);
     assert.equal(comparisons, totals.collectionComparisons);
@@ -213,6 +228,9 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes("After a 3-second wait · 8 of 8 visits"));
   assert.ok(html.includes("4.5 seconds"));
   assert.ok(html.includes("verify-receiver-samples.py"));
+  assert.ok(html.includes("receiver-2026-12-26-v9.json.gz"));
+  assert.ok(html.includes("receiver-2026-12-26-v9-extensions.json.gz"));
+  assert.ok(html.includes("The December 25 run missed two page views"));
   for (const day of [25, 26]) assert.ok(html.includes("/verification/receiver-2026-12-" + day + ".json.gz"));
   assert.ok(html.includes("found a literal value after 130,000 characters"));
   assert.ok(html.includes("found the test value at the end of a 512 KiB plain text upload"));

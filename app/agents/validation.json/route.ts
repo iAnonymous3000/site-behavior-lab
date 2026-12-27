@@ -1,4 +1,4 @@
-import { publishedCoverage, controlledSample, onlineSample, previousOnlineSample, receiverReplay } from "@/app/methodology/validation-data";
+import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay } from "@/app/methodology/validation-data";
 import { siteUrl } from "@/lib/site-url";
 import { evaluateV3Detectors } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
@@ -17,7 +17,9 @@ export function GET(): Response {
     controlledPairs: controlledSample(),
     onlineReceiver: onlineSample(),
     priorOnlineReceiver: previousOnlineSample(),
+    // Keep the v1 fields above pinned to the original December 25 and 26 comparisons.
     receiverReplay: receiverReplay(),
+    replayResults: currentReplay(),
     fieldAccuracy: null,
     limits: [
       "No independent field labels. Do not infer accuracy from coverage or repeatability.",
