@@ -251,7 +251,16 @@ const PATH_ID = new RegExp("(?<![0-9])(?:" + [YEAR_FIRST, YEAR_LAST, FORMATTED_I
   .map(r => r.source).join("|") + ")(?![0-9])");
 const ID_LABEL = /^(?:patients?|persons?|people|members?|users?|u|profile|customer|account|case|claim|record|name|full-name|id|email|dob|ssn|phone|tel|address)$/i;
 const ROUTE_WORD = /^(?:id|profile|settings|preferences|privacy|login|logout|register|help|index\.html)$/i;
-const EMBEDDED_ID = /(?:^|[\/;?&])(?:patients?|persons?|people|members?|users?|profile|customer|account|case|claim|record|name|full-name|id|email|dob|ssn|phone|tel|address)[/=][^/]/i;
+// Match labels in encoded routes and compound storage keys too. A known
+// route word is safe only after a slash. Leave the value in the input so
+// /account/profile/<name> still checks the second label.
+function hasEmbeddedId(text: string): boolean {
+  if (!text.includes("/") && !text.includes("=")) return false;
+  for (const match of text.matchAll(/(?:^|[\/;?&])([^\/;?&=]+)(?=([/=])([^\/;?&]+))/g)) {
+    if (ID_LABEL.test(match[1]) && (match[2] === "=" || !ROUTE_WORD.test(match[3]))) return true;
+  }
+  return false;
+}
 
 function redactSegments(segments: string[], sentinels: readonly string[], terminal: boolean) {
   const pieces = segments.map(seg => seg.length > MAX_INSPECTION_CHARS ? "" :
@@ -263,7 +272,7 @@ function redactSegments(segments: string[], sentinels: readonly string[], termin
     // at the scheme, including when its slashes were decoded separately.
     if (/^(?:https?|wss?):$/i.test(part)) {
       const nested = pieces.slice(i).join("/");
-      if (PATH_ID.test(nested) || EMBEDDED_ID.test(nested)) through = pieces.length;
+      if (PATH_ID.test(nested) || hasEmbeddedId(nested)) through = pieces.length;
     }
     const personal = i > 0 && ID_LABEL.test(pieces[i - 1]);
     // Ordinary year/month/day directories are common in static assets.
@@ -318,7 +327,7 @@ function redactSegmentContents(segment: string, sentinels: readonly string[], is
     return "[redacted-email]";
   }
   if (
-    PATH_ID.test(decoded) || EMBEDDED_ID.test(decoded) || /^[A-Z]\d{7}$/.test(decoded) ||
+    PATH_ID.test(decoded) || hasEmbeddedId(decoded) || /^[A-Z]\d{7}$/.test(decoded) ||
     JWT_EMBEDDED.test(decoded) ||
     UUID_EMBEDDED.test(decoded) ||
     KNOWN_SECRET_TEST_RE.test(decoded) ||
@@ -405,7 +414,7 @@ function redactProseString(text: string, maxLen = 400, sentinels: readonly strin
   // keeps already processed absolute addresses out of this second pass.
   const pathsCleaned = urlsCleaned.replace(RELATIVE_PATH_RE, path => {
     const candidate = decodePathSegmentForInspection(path);
-    return PATH_ID.test(candidate) || EMBEDDED_ID.test(candidate) ? "[redacted-token]" : path;
+    return PATH_ID.test(candidate) || hasEmbeddedId(candidate) ? "[redacted-token]" : path;
   });
   const tokensCleaned = pathsCleaned.includes("eyJ")
     ? pathsCleaned.replace(JWT_EMBEDDED_GLOBAL, "[redacted-token]")

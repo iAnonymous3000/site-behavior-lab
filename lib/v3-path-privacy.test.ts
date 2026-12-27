@@ -68,3 +68,23 @@ test("an older original remains intact while nested paths disappear in each publ
   assert.equal(storedReportV3Digest(report), original);
   assert.notEqual(storedReportV3Digest(cleaned), original);
 });
+
+test("embedded route words survive without exempting assignments, identifiers or deeper labels", () => {
+  const report = makeSyntheticReportV3();
+  const cases = [
+    ["cache:/account/settings?remove=sensitive", "cache:/account/settings"],
+    ["cache:/account/profile/help", "cache:/account/profile/help"],
+    ["cache:/account/settings-other", "[redacted-token]"],
+    ["cache:/account/profile/hidden-name", "[redacted-token]"],
+    ["cache:/account%2Fprofile%2Fhidden-name", "[redacted-token]"],
+    ["cache:/u/hidden-name", "[redacted-token]"],
+    ["account=settings", "[redacted-token]"]
+  ];
+  report.leadArm.storage = cases.map(([keyOrStore]) => ({
+    origin, domain: "shop.example", thirdParty: false, area: "cacheStorage",
+    keyOrStore, valueBytes: 12, phase: "passive-load", entity: null
+  }));
+  const clean = redactScanReportV3(report);
+  assert.deepEqual(clean.leadArm.storage.map(entry => entry.keyOrStore), cases.map(([, expected]) => expected));
+  assert.deepEqual(redactScanReportV3(clean), clean);
+});
