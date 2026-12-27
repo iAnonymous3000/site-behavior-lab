@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { ONLINE_VERSION } from "@/lib/v3/online/protocol";
+import { WEB_VERSION } from "@/lib/v3/online/protocol";
 import { siteUrl } from "@/lib/site-url";
 import { auditV3Coverage } from "@/lib/v3/measurement-coverage";
 import type { controlledPairs } from "../../research/v3-fieldwork/controlled-pairs";
@@ -39,7 +39,7 @@ export function receiverReplay() {
   };
   return {
     format: "sbl-loopback-replay/1", compression: "gzip", verifier: source + "/scripts/verify-receiver-samples.py",
-    producer: ONLINE_VERSION, latestReplay: "sbl-online/9", sourceRevision: "8c28065b3e9f8c362bd20678a20ec0966a81d106",
+    producer: WEB_VERSION, latestReplay: "sbl-online/9", sourceRevision: "8c28065b3e9f8c362bd20678a20ec0966a81d106",
     archives: [
       file("v7-core", "sbl-online/7", "2026-12-25", "60ba38cf51e79408ed592ae30da7064c38a89531fc12578649a039e1b5eab649"),
       file("v8-core", "sbl-online/8", "2026-12-26", "97a5921f8479812fa0e60f78db62f743ab546b06af42ee0c5da36a2cd7425f64"),

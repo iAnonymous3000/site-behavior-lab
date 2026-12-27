@@ -4,8 +4,7 @@ import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { DESTINATION_COUNTS } from "@/lib/v3/online/visit-windows";
-import { claimChecks } from "@/lib/v3/online/claim-check";
-import { CompareCopy, PassageReview, type CopyCheck } from "./passage-review";
+import { CompareCopy, PassageReview, usePassageReview, type ReviewCase, type Objections } from "./passage-review";
 import { noticeWarning } from "@/lib/v3/online/notice";
 import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
@@ -21,6 +20,7 @@ import { requiresUS } from "@/lib/v3/online/protocol";
 import { markdown } from "@/lib/v3/online/markdown";
 import { DomainSource, FederalRegistration } from "@/app/_components/v3/DomainSource";
 import { destinationLabel, sourceLabel } from "@/lib/v3/online/attribution";
+import { describeParameters } from "@/lib/v3/online/brief";
 import { Answers } from "./answers";
 import { EvidenceCopy } from "./evidence-copy";
 import { NextStep } from "./next-step";
@@ -151,10 +151,11 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
   </section>;
 }
 
-function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle; show: Show }) {
+function Documents({ report, bundle, show, session }: {
+  report: Analysis; bundle: Bundle; show: Show; session: ReturnType<typeof usePassageReview>
+}) {
   const { source, study: { notice } } = report;
-  const checks = useMemo(() => claimChecks(bundle, report), [bundle, report]);
-  const [copy, change] = useState<CopyCheck | null>(null);
+  const { checks, copy, change } = session;
   const byId = new Map(checks.map(item => [item.id, item]));
   return <section>
     <h3 id="site-statements" tabIndex={-1}>Statements and discovery</h3>
@@ -162,11 +163,11 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
       <p>{notice.reason}</p>
       <Pointers items={notice.samples.map(ref)} show={show} />
     </div>}
-    <CompareCopy bundle={bundle} checks={checks} copy={copy} change={change} />
+    <CompareCopy bundle={bundle} checks={checks} copy={copy} change={change} file={session.file} />
     {source.statements.map(d => <article id={"passage-" + d.id} tabIndex={-1} className={c.quote} key={d.id}>
       <strong>{d.id} · {d.task}</strong>
       <blockquote>{d.quote}</blockquote>
-      <PassageReview item={byId.get("statement-" + d.id)!} bundle={bundle} copy={copy} />
+      <PassageReview item={byId.get("statement-" + d.id)!} bundle={bundle} session={session} />
       <p>{d.review && <strong>Review in context. </strong>}{d.answer}</p>
       <p className={s.muted}>{d.limit}</p>
       <p><strong>Follow up</strong> · {d.next}</p>
@@ -187,7 +188,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
       {source.withheld.map(d => <article key={d.id} className={c.quote}>
         <strong>{d.id} · Check the scope</strong>
         <blockquote>{d.statement.quote}</blockquote>
-        <PassageReview item={byId.get("scope-" + d.id)!} bundle={bundle} copy={copy} />
+        <PassageReview item={byId.get("scope-" + d.id)!} bundle={bundle} session={session} />
         <p><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi>{d.passage.block && " · Text block " + d.passage.block}
           {d.context.block !== d.passage.block && " · Check block " + d.context.block + " as well"}</p>
         <details><summary>Verify against a saved copy</summary>
@@ -315,6 +316,13 @@ function Detail({ record }: { record: Reference }) {
         <p>{sourceLabel(item)}<br />{destinationLabel(sample, item)}</p>
       </div>)}
     </details>}
+    {v.detail?.review?.parameters && <details key={sample.id + "-parameters"}>
+      <summary>Request fields across vendors · {v.detail.review.parameters.rows.length} retained</summary>
+      <p>These are field and value patterns. They can overlap the requests below. A matching key alone cannot identify a visitor or the purpose of a request.</p>
+      {v.detail.review.parameters.rows.map((row, i) => <p key={row.position}>{describeParameters(row)}
+        <br /><code>{sample.path}/detail/review/parameters/rows/{i}</code></p>)}
+      {!!v.detail.review.parameters.omitted && <p>Additional rows omitted · {v.detail.review.parameters.omitted}</p>}
+    </details>}
     {v.detail?.review && <details key={sample.id + "-flows-" + (record.flows?.[0]?.position ?? 0)}
       open={record.flows?.length ? true : undefined}>
       <summary>Request paths and field categories · {plural(v.detail.review.flows.length, "match", "matches")}</summary>
@@ -345,11 +353,12 @@ function Detail({ record }: { record: Reference }) {
   </>;
 }
 
-export function OnlineReport({ bundle, original, imported = false, onSaveConfirmation, children }: {
-  bundle: Bundle; original?: string; imported?: boolean; onSaveConfirmation?: (confirmed: boolean) => void; children?: ReactNode;
+export function OnlineReport({ bundle, original, imported = false, onSaveConfirmation, children, reviewCase }: {
+  bundle: Bundle; original?: string; imported?: boolean; onSaveConfirmation?: (confirmed: boolean) => void; children?: ReactNode | ((objections: Objections) => ReactNode); reviewCase?: ReviewCase;
 }) {
   const raw = useMemo(() => original ?? JSON.stringify(bundle), [bundle, original]);
   const report = useMemo(() => analyze(bundle), [bundle]);
+  const session = usePassageReview(bundle, report, reviewCase);
   const file = bundle.evidence;
   const [selected, setSelected] = useState<Reference>(() => report.headline.refs.find(r => r.sample.visit) ?? ref(report.all[0]));
   const [expected, setExpected] = useState("");
@@ -433,7 +442,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
           downloadText(raw, name + ".json", "application/json");
           setDownloadRequested(true);
         }}>Save evidence JSON</button>
-        <button type="button" onClick={() => downloadText(markdown(bundle, report), name + ".md", "text/markdown")}>Save report</button>
+        <button type="button" onClick={() => downloadText(markdown(bundle, report, session.reviews), name + ".md", "text/markdown")}>Save report</button>
       </div>
       <p className={s.muted}>Check that your evidence JSON downloaded before leaving. No share link was created. The files contain the site and document paths.</p>
       {onSaveConfirmation && downloadRequested && <label className={c.saveCheck}>
@@ -442,7 +451,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       </label>}
       <p>{bundle.receipt ? "Signed receipt included. Compare the key below to verify the issuer." :
         "Unsigned evidence. The digest checks integrity only."}</p>
-      <EvidenceCopy key={bundle.sha256} studies={[{ raw, bundle }]} />
+      <EvidenceCopy key={bundle.sha256 + JSON.stringify(session.reviews)} studies={[{ raw, bundle, reviews: session.reviews }]} />
       <details>
         <summary>Check evidence integrity</summary>
         <p>Structure and evidence digest checked. Findings recalculated in this tab.
@@ -455,7 +464,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
         {bundle.receipt && <ReceiptCheck key={bundle.sha256} receipt={bundle.receipt} />}
       </details>
     </div>
-    {children}
+    {typeof children === "function" ? children(session.objections) : children}
     {(missing > 0 || limited.length > 0 || file.stop !== "complete") && <details className={s.notice}>
       <summary>{file.stop !== "complete" && "Run stopped early. "}
         {missing > 0 && plural(missing, "scheduled visit") + " missing · "}
@@ -463,7 +472,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       <p>A missing or interrupted observation is never a clean result. The inventory may include partial visits.</p>
       {limited.map(r => <p key={r.id}>{r.id} · {r.step.path} · {visitStatus(r)}</p>)}
     </details>}
-    <Answers key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
+    <Answers reviews={session.reviews} key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
     {report.visitor && <section>
       <h3 tabIndex={-1}>{report.visitor.question}</h3>
       <p>{report.visitor.intro}</p><p className={s.muted}>{report.visitor.limit}</p>
@@ -484,7 +493,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       <p>{report.visitor.next}</p><p className={s.muted}>Interpretation · {report.visitor.reader}</p>
     </section>}
     {/* The imported study’s case controls are siblings keyed by the same study digest. */}
-    <Documents key={"documents-" + bundle.sha256} report={report} bundle={bundle} show={show} />
+    <Documents session={session} key={"documents-" + bundle.sha256} report={report} bundle={bundle} show={show} />
     <Sequence report={report} show={show} />
     {report.matrix.length > 0 && <Conditions report={report} show={show} />}
     <section>

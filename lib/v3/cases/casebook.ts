@@ -3,7 +3,10 @@
  * preserved checkpoint to detect a complete rewrite. It never signs notes. */
 import { EvidenceFileError } from "./file-feedback";
 import { readClientFileArrayBuffer } from "../../client-file-policy";
-import { bytesHash, safePlain, snapshotReview, snapshotText, SNAPSHOTS } from "./snapshot";
+import { analyze } from "../online/analysis";
+import { claimChecks, decisions, type Claim, type Decision, type ScopeReview } from "../online/claim-check";
+import { normalizeNotice } from "../online/notice";
+import { bytesHash, checkCopy, safePlain, snapshotReview, snapshotText, SNAPSHOTS, SNAPSHOT_LIMIT } from "./snapshot";
 import { check, list, number, object, oneOf, optional, text } from "../journey/shape";
 import { digest, openDownload, parseEvidenceFile, type Bundle } from "../online/evidence";
 import { FILE_BYTES } from "../online/protocol";
@@ -14,7 +17,8 @@ export { bytesHash } from "./snapshot";
 
 export const CASE_FORMAT = "sbl-case/1";
 export const PRESERVED_CASE = "sbl-case/2";
-export const isCaseFormat = (value: unknown) => value === CASE_FORMAT || value === PRESERVED_CASE;
+export const REVIEWED_CASE = "sbl-case/3";
+export const isCaseFormat = (value: unknown) => value === CASE_FORMAT || value === PRESERVED_CASE || value === REVIEWED_CASE;
 export const INTERPRETATION = "sbl-interpretation/1";
 export const MAX_STUDIES = 3;
 const ORIGINAL_LIMIT = MAX_STUDIES * 2 * FILE_BYTES + 512 * 1024;
@@ -48,8 +52,23 @@ const snapshot = object({
 const handover = object({
   ...common, action: oneOf("handover"), from: role, note: plain, reference: hash, sha256: hash
 });
+const review = object({
+  ...common, action: oneOf("review"), passage: text(/^(?:statement|scope)-D[1-7]\.[UW]?[1-9]\d?$/),
+  document: number(1, 7), decision: oneOf(...decisions), snapshot: optional(number(1, MAX_LOG)),
+  note: oneOf(""), reference: hash, sha256: hash
+});
+export const manualTests = ["title", "location", "refusal", "consent", "lifetime", "dnt", "gpc", "container", "records"] as const;
+const selection = object({
+  ...common, action: oneOf("selection"), snapshot: number(1, MAX_LOG),
+  start: number(0, SNAPSHOT_LIMIT - 1), end: number(1, SNAPSHOT_LIMIT),
+  test: oneOf(...manualTests), days: optional(number(1, 999)), note: oneOf(""), reference: hash, sha256: hash
+});
+export type Selection = ReturnType<typeof selection>;
+type Review = ReturnType<typeof review>;
 function record(value: unknown) {
   check(!!value && typeof value === "object" && Object.hasOwn(value, "action") && "action" in value);
+  if (value.action === "review") return review(value);
+  if (value.action === "selection") return selection(value);
   if (value.action === "snapshot") return snapshot(value);
   if (value.action === "handover") return handover(value);
   return annotation(value);
@@ -58,7 +77,7 @@ type Entry = ReturnType<typeof record>;
 export type Actor = Entry["actor"];
 export type Activity = Exclude<ReturnType<typeof annotation>["action"], "original" | "brief">;
 const fields = object({
-  schema: oneOf(CASE_FORMAT, PRESERVED_CASE), interpretation: oneOf(INTERPRETATION),
+  schema: oneOf(CASE_FORMAT, PRESERVED_CASE, REVIEWED_CASE), interpretation: oneOf(INTERPRETATION),
   originals: list(source, MAX_STUDIES, 1), log: list(record, MAX_LOG, 1), checkpoint: hash
 });
 type CaseFile = ReturnType<typeof fields>;
@@ -80,6 +99,7 @@ async function original(raw: string): Promise<Original> {
 // An existing chain upgrades only on the first new record type. A pin
 // held before that entry must still match the exact version 1 prefix.
 const edition = (log: Entry[], entries = log.length) =>
+  log.some((e, i) => i < entries && (e.action === "review" || e.action === "selection")) ? REVIEWED_CASE :
   log.some((e, i) => i < entries && (e.action === "snapshot" || e.action === "handover")) ? PRESERVED_CASE : CASE_FORMAT;
 const checkpoint = (log: Entry[], entries = log.length) => digest({
   schema: edition(log, entries), interpretation: INTERPRETATION, entries, latest: log[entries - 1].sha256
@@ -104,9 +124,56 @@ function related(studies: Original[], next: Original) {
   check(a.origin === b.origin && a.startedAt < b.startedAt);
   check(!studies.some(s => s.bundle.evidence.intent.requestId === b.intent.requestId || s.bundle.sha256 === next.bundle.sha256));
 }
-function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map<string, string[]>()) {
+// Resolve a selection against the full, matched document in the same
+// original. Positions are UTF-16 offsets in the visible normalized copy.
+function matched(log: Entry[], study: Original, step: number) {
+  const row = log[step - 1];
+  check(row?.action === "snapshot" && row.study === study.sha256 &&
+    snapshotReview(study.bundle, row.document, row.note).match === "normalized");
+  return row;
+}
+
+export function selectionText(book: Casebook, index: number, row: Selection) {
+  const snap = matched(book.log, book.studies[index], row.snapshot);
+  check(row.study === snap.study && row.snapshot < row.step);
+  const text = normalizeNotice(snap.note).slice(row.start, row.end);
+  check(row.end - row.start === text.length && bytesHash(text) === row.reference);
+  return text;
+}
+
+type ReadingCache = { claims: Map<string, Claim[]>; verified: Map<number, string[]> };
+function validateReview(e: Review, study: Original, log: Entry[], cache: ReadingCache) {
+  const { bundle } = study;
+  const claims = cache.claims.get(study.sha256) ?? claimChecks(bundle, analyze(bundle));
+  cache.claims.set(study.sha256, claims);
+  const item = claims.find(c => c.id === e.passage);
+  check(item && e.actor === "investigator" && item.document.id === "D" + e.document &&
+    item.document.normalizedSha256 === e.reference);
+  if (e.decision !== "applies") return check(e.snapshot === null);
+  check(e.snapshot !== null && !item.exceptions.length && item.test !== "scope");
+  const snap = matched(log, study, e.snapshot);
+  check(snap.document === e.document && !log.some(l => l.action === "snapshot" &&
+    l.study === study.sha256 && l.document === snap.document && l.step > snap.step));
+  const ids = cache.verified.get(snap.step) ?? checkCopy(bundle, snap.document, snap.note,
+    claims.filter(c => c.document.id === item.document.id)).verified;
+  cache.verified.set(snap.step, ids);
+  check(ids.includes(item.id));
+}
+
+function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map<string, string[]>(),
+  cache: ReadingCache = { claims: new Map(), verified: new Map() }) {
   check(e.study === study.sha256);
   switch (e.action) {
+    case "review":
+      validateReview(e, study, log, cache);
+      break;
+    case "selection": {
+      check(e.actor === "investigator" && (e.test === "lifetime") === (e.days !== null));
+      const text = normalizeNotice(matched(log, study, e.snapshot).note);
+      const selected = text.slice(e.start, e.end);
+      check(e.end <= text.length && selected.trim() && safePlain(selected) && bytesHash(selected) === e.reference);
+      break;
+    }
     case "snapshot":
       check(e.reference === bytesHash(e.note) && log.filter(row => row.action === "snapshot").length < SNAPSHOTS);
       snapshotReview(study.bundle, e.document, e.note);
@@ -142,7 +209,8 @@ function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map
 }
 
 function append(studies: Original[], log: Entry[], study: Original, actor: Actor, action: Entry["action"],
-  note: string, reference: string | null, extra?: { document: number } | { from: Actor }): Casebook {
+  note: string, reference: string | null, extra?: { document: number } | { from: Actor } |
+    Pick<Review, "passage" | "decision" | "document" | "snapshot"> | SelectionInput): Casebook {
   const item = {
     step: log.length + 1, previous: log.at(-1)?.sha256 ?? null, at: new Date().toISOString(),
     study: study.sha256, actor, action, note, reference, ...extra
@@ -168,6 +236,36 @@ export function annotate(book: Casebook, index: number, actor: Actor, action: Ac
 
 export function preserveNotice(book: Casebook, index: number, actor: Actor, document: number, raw: string) {
   return append(book.studies, book.log, book.studies[index], actor, "snapshot", raw, bytesHash(snapshotText(raw)), { document });
+}
+
+export function reviewPassage(book: Casebook, index: number, item: Claim, decision: Decision) {
+  const study = book.studies[index];
+  check(study && study.bundle.sha256 === item.evidenceSha256);
+  const document = Number(item.document.id.slice(1));
+  const latest = book.log.findLast(e => e.study === study.sha256 && e.action === "snapshot" && e.document === document);
+  return append(book.studies, book.log, study, "investigator", "review", "", item.document.normalizedSha256, {
+    passage: item.id, decision, document, snapshot: decision === "applies" ? latest?.step ?? null : null
+  });
+}
+
+// A later copy requires a fresh decision. An objection stays in force
+// until explicitly superseded, including after a transfer or a retest.
+export function studyReviews(book: Casebook, index: number): ScopeReview[] {
+  const study = book.studies[index];
+  return book.log.flatMap(e => {
+    if (e.action !== "review" || e.study !== study.sha256) return [];
+    const superseded = e.decision === "applies" && book.log.some(l => l.action === "snapshot" &&
+      l.study === study.sha256 && l.document === e.document && l.step > e.step);
+    return [{ id: e.passage, evidence: study.bundle.sha256, document: e.reference,
+      decision: e.decision, superseded }];
+  });
+}
+
+type SelectionInput = Pick<Selection, "snapshot" | "start" | "end" | "test" | "days">;
+export function selectPassage(book: Casebook, index: number, input: SelectionInput) {
+  const study = book.studies[index], snap = matched(book.log, study, input.snapshot);
+  const text = normalizeNotice(snap.note).slice(input.start, input.end);
+  return append(book.studies, book.log, study, "investigator", "selection", "", bytesHash(text), input);
 }
 
 export function acceptTransfer(book: Casebook, index: number, sender: Actor, recipient: Actor, pin: string, note: string) {
@@ -198,10 +296,11 @@ export async function openCase(raw: string, signal?: AbortSignal): Promise<Caseb
     throw new EvidenceFileError("online");
   }
   const file = fields(data);
-  check(file.schema === edition(file.log) && (file.schema === PRESERVED_CASE || utf8.encode(raw).length <= ORIGINAL_LIMIT));
+  check(file.schema === edition(file.log) && (file.schema !== CASE_FORMAT || utf8.encode(raw).length <= ORIGINAL_LIMIT));
   const studies: Original[] = [];
   const log: Entry[] = [];
   const copies = new Map<string, string[]>();
+  const readings: ReadingCache = { claims: new Map(), verified: new Map() };
   for (const entry of file.log) {
     signal?.throwIfAborted();
     const { sha256, ...item } = entry;
@@ -215,7 +314,7 @@ export async function openCase(raw: string, signal?: AbortSignal): Promise<Caseb
     }
     const study = studies.find(s => s.sha256 === entry.study);
     check(study);
-    validateEntry(entry, study, log, copies);
+    validateEntry(entry, study, log, copies, readings);
     log.push(entry);
   }
   check(studies.length === file.originals.length && checkpoint(log) === file.checkpoint);

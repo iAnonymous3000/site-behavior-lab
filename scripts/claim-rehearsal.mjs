@@ -79,7 +79,18 @@ export function readReplay(file, prepared) {
   if (sha(bytes) === receipt) {
     const stable = pins => pins.filter(pin => !transport.includes(pin.file) &&
       pin.file !== "claim-rehearsal" && pin.file !== "claim-reference-trial");
-    assert.deepEqual(stable(registration[key]), stable(data.registration[key]));
+    // The archived cases used the then-current protocol and projection.
+    // Undo just the three explicit bindings to compare the original source
+    // byte for byte. The actual study, tool, prompt and score pins still run.
+    const sources = stable(registration[key]).map(pin => {
+      if (!["claim-reference-cases", "claim-rehearsal-cases"].includes(pin.file)) return pin;
+      const source = readFileSync(new URL("./" + pin.file + ".mjs", import.meta.url), "utf8");
+      const archived = source.replace("rehearsalProjection: localProjection", "localProjection")
+        .replace('policyFile(document, null, "sbl-online/10")', 'policyFile(document)')
+        .replace('asCurrent(declineCase(), "sbl-online/10")', 'asCurrent(declineCase())');
+      return { ...pin, sha256: sha(archived) };
+    });
+    assert.deepEqual(sources, stable(data.registration[key]));
     prepared = { ...prepared, registration: { ...registration, [key]: data.registration[key] } };
   }
   return { results, data, prepared };

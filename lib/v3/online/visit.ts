@@ -20,14 +20,14 @@ import { mark, network, readFingerprint, readPage, snapshot, storage } from "./c
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { embeddedRefusal, blankVisit, format, partialBeaconFields, type Visit } from "./record";
-import { hasPartialFields, hasNetworkAccounting, hasContextRequests, hasNoticeScope, hasPassageTests, type Intent } from "./protocol";
+import { hasPartialFields, hasNetworkAccounting, hasContextRequests, hasNoticeScope, hasPassageTests, hasParameterReview, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
   runScannerCleanupWithinDeadline([{ label: "Investigation cleanup", run: () => resource.close() }]);
 
 type Input = {
-  version?: Intent["version"];
+  version?: Intent["version"]; studyDay?: string;
   origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
   aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; reviewed?: boolean; extended?: boolean; occupied?: string[]
 };
@@ -97,7 +97,7 @@ async function measure(page: Page, input: Input, result: Result) {
     partialFields: hasPartialFields(input.version) ? row => partialBeaconFields(visit, row) : undefined,
     initiators: visit.detail && captureInitiators(visit.detail),
     flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href,
-      hasNetworkAccounting(input.version)),
+      hasNetworkAccounting(input.version), hasParameterReview(input.version)),
     beacon(position, name, fields, complete) {
       let kind: ReturnType<typeof format> = "unclassified";
       try { kind = format(name); } catch { mark(visit, "decoding"); }
@@ -189,7 +189,8 @@ async function measure(page: Page, input: Input, result: Result) {
     if (visit.observed.gaps.includes("wrong-page")) return;
     stage = "state";
     const links = await readPage(page, visit, discovery, hasContextRequests(input.version),
-      hasNoticeScope(input.version), hasPassageTests(input.version));
+      hasNoticeScope(input.version), hasPassageTests(input.version),
+      hasParameterReview(input.version) ? input.studyDay : undefined);
     if (!links) return;
     if (discovery) result.links = links;
     const controls = await inspectControls(page, current, "inspect", null, !!input.extended, hasContextRequests(input.version));

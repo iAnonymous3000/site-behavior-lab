@@ -104,7 +104,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
         const limits = driver.limits();
         const result = await runVisit(context, {
           origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null,
-          version: intent.version, detailed, reviewed, extended, occupied: record.discovery.map(d => d.path)
+          version: intent.version, studyDay: record.startedAt.slice(0, 10), detailed, reviewed, extended, occupied: record.discovery.map(d => d.path)
         });
         const visit = admit(result.visit, limits());
         if (discovery) {

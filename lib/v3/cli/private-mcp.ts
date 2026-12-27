@@ -8,7 +8,7 @@ import { dispatch, MCP_BYTES, type ReadService } from "../cases/mcp-rpc";
 import { proposal, proposalTool } from "../cases/proposal";
 import type { Portable } from "../cases/portable";
 import { read } from "./read";
-import { selectClaim, tests, type Claim } from "../online/claim-check";
+import { selectClaim, tests, type Claim, type HistoricalClaim } from "../online/claim-check";
 import { localProjection, options } from "./study";
 
 const sections = ["checks", "counts", "visits", "questions", "traces", "documents", "statements", "next"] as const;
@@ -63,7 +63,7 @@ export function referenceService(input: Locator[][]): ReadService {
   };
 }
 
-export function privateService(file: Portable, deck: Claim[][] = []): ReadService {
+export function privateService(file: Portable, deck: (Claim | HistoricalClaim)[][] = []): ReadService {
   const { schema, disclosure, warning, privacy, integrity } = file;
   const common = { schema, disclosure, warning, privacy, integrity };
   const enabled = disclosure === "cited" && deck.length === file.studies.length && deck.every((items, i) =>

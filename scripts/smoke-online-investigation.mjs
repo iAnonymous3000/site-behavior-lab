@@ -607,14 +607,14 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   await page.emulateMedia({ media: "print" });
   assert.equal(await copy.isVisible(), false);
   assert.equal(await reason.locator("..").isVisible(), false);
-  assert.equal(await article.getByText(/This changes only your view/).isVisible(), false);
+  assert.equal(await article.getByText(/Your objection appears in the report/).isVisible(), false);
   assert.equal(await article.evaluate(el => getComputedStyle(el).breakInside), "avoid");
   assert.ok(await status.isVisible() && await direct.isVisible());
   assert.ok(await article.getByText(/Normalized document SHA-256/).isVisible());
   await page.emulateMedia({ media: "screen" });
   const exported = (await save("Save report")).toString();
   assert.doesNotMatch(exported, /withheld-private-fixture/);
-  assert.match(exported, /Browser observation recorded/);
+  assert.match(exported, /Comparison paused. The supplied copy/);
   assert.deepEqual(JSON.parse((await save("Save evidence JSON")).toString()), file);
   await button("Clear copy and result").press("Enter");
   assert.equal(await copy.inputValue(), "");

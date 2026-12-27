@@ -9,7 +9,7 @@ import { label, openInspectionFile, openInvestigation, type InspectionFile, type
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { evidenceFileMessage } from "@/lib/v3/cases/file-feedback";
-import { CASE_LIMIT, openCase, readPrivateFile, type Casebook, type Original } from "@/lib/v3/cases/casebook";
+import { CASE_LIMIT, openCase, readPrivateFile, type Casebook } from "@/lib/v3/cases/casebook";
 import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
 import { useLeaveWarning } from "./use-leave-warning";
@@ -76,8 +76,6 @@ export function InspectionDesk({ example: packed, base = "", rows, edition }: {
   const [online, setOnline] = useState<{ bundle: Bundle; raw: string } | null>(null);
   const [book, setBook] = useState<{ value: Casebook; fresh: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [selected, setSelected] = useState<Original | null>(null);
-  const reading = useRef<HTMLDivElement>(null);
   const [study, setStudy] = useState<JourneyFile | null>(null);
   const [second, setSecond] = useState<InspectionFile | null>(null);
   const [searching, setSearching] = useState(false);
@@ -100,7 +98,6 @@ export function InspectionDesk({ example: packed, base = "", rows, edition }: {
     setOnline(null);
     setBook(null);
     setDirty(false);
-    setSelected(null);
     setFirst(file);
     setSecond(null);
     setVisit(0);
@@ -228,22 +225,15 @@ export function InspectionDesk({ example: packed, base = "", rows, edition }: {
     </p>}
     {lookupOrigin && <PublicLookup edition={edition} key={lookupOrigin} origin={lookupOrigin} base={base} rows={rows} />}
     {book && <VisitReviewBoundary key={revision}>
-      <CasePanel initial={book.value} fresh={book.fresh} onDirty={setDirty} show={value => {
-        setSelected(value);
-        if (value) requestAnimationFrame(() => reading.current?.focus());
-      }} />
-      {selected && <div ref={reading} tabIndex={-1}>
-        <OnlineReport key={selected.sha256} bundle={selected.bundle} original={selected.raw} imported />
-      </div>}
+      <CasePanel initial={book.value} fresh={book.fresh} onDirty={setDirty} />
     </VisitReviewBoundary>}
     {online && <VisitReviewBoundary key={revision}>
       <OnlineReport bundle={online.bundle} original={online.raw} imported>
-        <StartCase key={online.bundle.sha256} raw={online.raw} onStart={value => {
-          setSelected(value.studies[0]);
+        {objections => <StartCase objections={objections} key={online.bundle.sha256} raw={online.raw} onStart={value => {
           setBook({ value, fresh: true });
           setOnline(null);
           setDirty(true);
-        }} />
+        }} />}
       </OnlineReport>
     </VisitReviewBoundary>}
     {study && <VisitReviewBoundary key={revision}>

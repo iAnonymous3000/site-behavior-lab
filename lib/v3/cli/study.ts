@@ -1,8 +1,8 @@
-import { isCaseFormat, CASE_LIMIT, openCase } from "../cases/casebook";
+import { isCaseFormat, CASE_LIMIT, openCase, studyReviews } from "../cases/casebook";
 import { portable, type Disclosure } from "../cases/portable";
 import { check, object, oneOf, text } from "../journey/shape";
 import { analyze } from "../online/analysis";
-import { claimChecks } from "../online/claim-check";
+import { claimChecks, historicalChecks } from "../online/claim-check";
 import { openDownload } from "../online/evidence";
 import { FILE_BYTES } from "../online/protocol";
 import { keyFingerprint } from "../online/signature";
@@ -43,7 +43,7 @@ async function selected(file: Input, opts: Options) {
   check(file.size <= (caseFile ? CASE_LIMIT : FILE_BYTES));
   const book = caseFile ? await openCase(file.raw) : null;
   if (opts.checkpoint) check(book?.checkpoint === opts.checkpoint);
-  const studies = book ? book.studies : [{ bundle: await openDownload(file.raw), sha256: file.sourceSha256 }];
+  const studies = book ? book.studies.map((s, i) => ({ ...s, reviews: studyReviews(book, i) })) : [{ bundle: await openDownload(file.raw), sha256: file.sourceSha256, reviews: [] }];
   if (opts.key) {
     const key = trusted((await read(opts.key, 2048)).input);
     check(keyFingerprint(key.publicKey) === key.sha256);
@@ -60,13 +60,25 @@ export async function studyResult(file: Input, opts: Options) {
 // Resolve case history, signatures and any local pins once, before a
 // client can ask questions. The dispatcher receives no study originals,
 // pasted snapshots, notes, private case events, file names or keys.
+// Only used to reproduce the registered protocol 10 research cases.
+// There is no CLI flag, agent tool or case field that selects this path.
+export async function rehearsalProjection(file: Input, opts: Options) {
+  const { studies } = await selected(file, opts);
+  check(studies.length === 1 && !isCaseFormat(file.input.schema) &&
+    studies[0].bundle.evidence.intent.version === "sbl-online/10" && !studies[0].bundle.receipt);
+  const view = portable(studies, opts.disclosure ?? "reduced");
+  const claims = historicalChecks(studies[0].bundle, analyze(studies[0].bundle));
+  const references = opts.referencesOnly ? [claims.map(({ id, test }) => ({ id, test }))] : null;
+  return { view, deck: opts.disclosure === "cited" ? [claims] : [], references };
+}
+
 export async function localProjection(file: Input, opts: Options) {
   const { studies, pins } = await selected(file, opts);
-  const reviewed = studies.map(({ bundle, sha256 }) => ({ bundle, sha256, analysis: analyze(bundle) }));
+  const reviewed = studies.map(({ bundle, sha256, reviews }) => ({ bundle, sha256, reviews, analysis: analyze(bundle) }));
   check(!opts.referencesOnly || !opts.disclosure);
   const references = opts.referencesOnly ? reviewed.map(s =>
-    claimChecks(s.bundle, s.analysis).map(({ id, test }) => ({ id, test }))) : null;
+    claimChecks(s.bundle, s.analysis, s.reviews).map(({ id, test }) => ({ id, test }))) : null;
   const view = portable(reviewed, opts.disclosure ?? "reduced", pins);
-  const deck = view.disclosure === "cited" ? reviewed.map(s => claimChecks(s.bundle, s.analysis)) : [];
+  const deck = view.disclosure === "cited" ? reviewed.map(s => claimChecks(s.bundle, s.analysis, s.reviews)) : [];
   return { view, deck, references };
 }

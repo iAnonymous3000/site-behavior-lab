@@ -4,6 +4,7 @@ import { contextSite } from "./contexts";
 import { partyRegistrableDomain } from "../../domain-utils";
 import { parseStrictJson } from "../../strict-json";
 import { MAX_REQUESTS, reducedHost } from "../journey/evidence";
+import { hints, PARAMETER_LIMIT, type Hint, type Parameter } from "./parameters";
 import { FLOW_LIMIT, fields, type Field, type Flow, type Review, type Route } from "./review";
 import { googleAdsPathV3 } from "../google-beacon";
 
@@ -43,7 +44,8 @@ const keys: [Field, RegExp][] = [
 /** Only nonempty scalar fields in bounded form/query or JSON inputs.
  * Values are used for presence checks only. Including fragments, paths,
  * free text, identifiers or even hashes would make the file identifying. */
-export function classifyFields(query: URLSearchParams, post?: string, page?: string) {
+export function classifyFields(query: URLSearchParams, post?: string, page?: string,
+  scalar?: (key: string, value: string | number) => void) {
   const found = new Set<Field>();
   let count = 0;
   let limited = false, pageMatch = false;
@@ -57,6 +59,7 @@ export function classifyFields(query: URLSearchParams, post?: string, page?: str
       return;
     }
     if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return;
+    scalar?.(key, value);
     if (key.length > 64) return;
     const name = key.toLowerCase().replace(/^ep[n]?\./, "").replaceAll("-", "_");
     for (const [label, expression] of keys) if (expression.test(name)) {
@@ -130,8 +133,36 @@ export function measurementRoute(url: URL, method: string, body?: string): Route
   return null;
 }
 
+// Only these fixed shape labels leave the request callback. Short keys
+// (including single letters) are ambiguous on their own. Record values
+// matching a page-view token only under an event-like key.
+function parameterHints(page?: string) {
+  const seen = new Set<Hint>();
+  function scalar(raw: string, value: string | number) {
+    if (typeof value === "string" && /^https?:\/\//i.test(value) && URL.canParse(value)) {
+      seen.add("web-address");
+      if (page && (value === page || page === value + "/" && new URL(value).origin === value)) seen.add("page-match");
+    }
+    if (raw.length > 64) return;
+    const key = raw.toLowerCase().replaceAll("-", "_");
+    if (/^(?:user|visitor|account|client|profile|session|device|anonymous|distinct|customer)_?id$|^(?:uid|cid)$/.test(key)) seen.add("identifier-key");
+    if (/^(?:(?:page|document)_?)?title$|^dt$/.test(key)) seen.add("title-key");
+    if (/^(?:page_?)?refer+er$|^(?:ref|dr)$/.test(key)) seen.add("referrer-key");
+    const event = /^(?:event(?:_?name)?|action|evt|en|ev)$/.test(key);
+    if (event) seen.add("event-key");
+    if ((event || key === "name" || key === "n") && typeof value === "string" && /^page[ _-]?view$/i.test(value)) {
+      seen.add("event-key");
+      seen.add("page-view");
+    }
+  }
+  return { seen, scalar };
+}
+
+type Shape = Pick<Parameter, "sources" | "hints" | "partial">;
 type Candidate = Omit<Flow, "status" | "setsAnalytics">;
-export function captureFlows(review: Review, page?: string, separateRoutes = false) {
+export function captureFlows(review: Review, page?: string, separateRoutes = false, shapes = false) {
+  const extra = shapes ? new Map<string | Request, Shape>() : null;
+  if (extra) review.parameters = { rows: [], omitted: 0 };
   if (separateRoutes) review.incompleteRoutes = false;
   const pending = new Map<string | Request, Candidate>();
   const missing = new Set<string>();
@@ -148,7 +179,28 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       if (!domain) { review.limited = true; return; }
       const route = ("contexts" in review && !script ? measurementRoute(u, method, postData) : null) ??
         routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"), method);
-      const fields = classifyFields(u.searchParams, postData, page);
+      const reader = extra && parameterHints(page);
+      const fields = classifyFields(u.searchParams, postData, page, reader?.scalar);
+      if (extra && reader) {
+        const sources: Shape["sources"] = [];
+        if (u.search) sources.push("query");
+        if (postData || hasPostData && postData === undefined) sources.push("body");
+        let partial = fields.limited || !!hasPostData && postData === undefined && typeof id !== "string";
+        // Matrix parameters are separate from the URL query. Inspect only
+        // a bounded final path segment, never retain it or infer a service.
+        const tail = u.pathname.slice(u.pathname.lastIndexOf("/") + 1);
+        const split = tail.indexOf(";");
+        if (split >= 0 && tail.includes("=", split + 1)) {
+          sources.push("path");
+          const pairs = tail.slice(split + 1).split(";", 33);
+          partial ||= pairs.length > 32;
+          for (const pair of pairs.slice(0, 32)) {
+            if (!pair.includes("=") || pair.includes("&")) { partial = true; continue; }
+            for (const [k, v] of new URLSearchParams(pair)) if (v.trim()) reader.scalar(k, v);
+          }
+        }
+        if (sources.length) extra.set(id, { sources, hints: hints.filter(k => reader.seen.has(k)), partial });
+      }
       if (fields.limited) review.incompleteFields = true;
       if (hasPostData && !postData) {
         if (review.emptyPosts && typeof id === "string" && method === "POST" && postData === undefined) missing.add(id);
@@ -190,18 +242,38 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
   }
   function finish(success: (id: string, started?: number) => number | null, blocked?: (id: string) => boolean,
     empty?: (id: string) => boolean) {
-    if ([...missing].some(id => !empty?.(id))) review.incompleteFields = true;
-    missing.clear();
+    const unread = new Set([...missing].filter(id => !empty?.(id)));
+    if (unread.size) review.incompleteFields = true;
+    const data = review.parameters;
+    const candidates: Parameter[] = [];
     for (const [id, row] of pending) {
       if (typeof id === "string" && blocked?.(id)) continue;
       const setsAnalytics = typeof id === "string" && headers.has(id);
-      if (!setsAnalytics && !row.fields.length && row.route === "other") continue;
+      const selected = setsAnalytics || row.fields.length > 0 || row.route !== "other";
+      const shape = extra?.get(id);
+      if (!selected && !shape) continue;
       const status = typeof id === "string" ? success(id, row.started) : replies.get(id) ?? null;
+      if (shape && data) {
+        if (typeof id === "string" && empty?.(id)) shape.sources = shape.sources.filter(s => s !== "body");
+        else if (typeof id === "string" && unread.has(id)) shape.partial = true;
+        if (shape.sources.length) candidates.push({ position: row.position, method: row.method, site: row.site,
+          owner: row.via?.owner ?? "page", status, ...shape });
+      }
+      if (!selected) continue;
       if (status === null) { review.limited = true; continue; }
-      if (review.flows.length === FLOW_LIMIT) { review.limited = true; break; }
+      if (review.flows.length === FLOW_LIMIT) { review.limited = true; if (!extra) break; continue; }
       review.flows.push({ ...row, setsAnalytics, status });
     }
+    if (data && extra) {
+      // Prefer specific observations over opaque input, then restore
+      // request order. The count of excluded rows travels with the file.
+      const rank = (r: Parameter) => Number(r.hints.length > 0) * 2 + Number(r.status !== null);
+      data.rows = candidates.sort((a, b) => rank(b) - rank(a)).slice(0, PARAMETER_LIMIT).sort((a, b) => a.position - b.position);
+      data.omitted = candidates.length - data.rows.length;
+      extra.clear();
+    }
     pending.clear();
+    missing.clear();
     replies.clear();
     headers.clear();
   }

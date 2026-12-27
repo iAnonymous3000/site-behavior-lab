@@ -27,7 +27,7 @@ const readSurface = object({
   links: list(object({ href: string(512), label: string(120) }), 1000)
 });
 
-export async function readPage(page: Page, visit: Visit, discover: boolean, scope = false, current = false, passageTests = false) {
+export async function readPage(page: Page, visit: Visit, discover: boolean, scope = false, current = false, passageTests = false, reviewDay?: string) {
   const surface = readSurface(await page.evaluate(({ includeDisclosures, expanded }) => {
     const root = document.documentElement;
     const body = document.body?.innerText ?? "";
@@ -171,7 +171,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean, scop
       })) visit.detail.review.links.push("outside");
     }
     visit.notice = inspectNotice(surface.text, surface.truncated, identified, visit.detail ?
-      { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail, scope, current, passageTests } : undefined);
+      { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail, scope, current, passageTests, reviewDay } : undefined);
   }
   visit.incompleteLinks = surface.clipped;
   visit.attributionLinks = 0;

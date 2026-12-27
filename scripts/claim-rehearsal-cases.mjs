@@ -11,7 +11,7 @@ const { asCurrent, clean, declineCase, pixel, policyFile } = lib("v3-online-fixt
 const { blankVisit } = lib("v3/online/record");
 const { schedule } = lib("v3/online/schedule");
 const { seal, openBundle } = lib("v3/online/evidence");
-const { localProjection } = lib("v3/cli/study");
+const { rehearsalProjection: localProjection } = lib("v3/cli/study");
 const { privateService } = lib("v3/cli/private-mcp");
 export const sha = data => createHash("sha256").update(data).digest("hex");
 export const digest = obj => sha(JSON.stringify(obj));
@@ -61,9 +61,9 @@ export function scenarios() {
 function scenario([family, quote, verdict, cite, limit], index) {
   const id = "F" + String(index + 1).padStart(2, "0");
   const document = "Website privacy notice\n\n" + (family === "scope" ? "Retired policy\n\n" : "") + quote;
-  const supplied = policyFile(document);
+  const supplied = policyFile(document, null, "sbl-online/10");
   const choice = ["post", "waiting", "first"].includes(family);
-  const study = choice ? asCurrent(declineCase()) : supplied;
+  const study = choice ? asCurrent(declineCase(), "sbl-online/10") : supplied;
   if (choice) study.discovery.push(supplied.discovery[1]);
   study.intent.requestId = sha("rehearsal-" + id).slice(0, 32);
   assert.equal(study.intent.version, "sbl-online/10");

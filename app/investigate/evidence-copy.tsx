@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { bytesHash } from "@/lib/v3/cases/casebook";
 import { citedWarning, portable, portableMarkdown, reducedWarning, type Disclosure } from "@/lib/v3/cases/portable";
+import type { ScopeReview } from "@/lib/v3/online/claim-check";
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { downloadText } from "./downloads";
 import c from "./online.module.css";
@@ -10,15 +11,15 @@ import s from "./investigate.module.css";
 
 /** The user inspects exactly the file that will be saved. A different
  * selection invalidates the preview. Remount on a change of original. */
-export function EvidenceCopy({ studies }: { studies: { raw: string; bundle: Bundle }[] }) {
+export function EvidenceCopy({ studies }: { studies: { raw: string; bundle: Bundle; reviews?: ScopeReview[] }[] }) {
   const [mode, setMode] = useState<Disclosure>("reduced");
   const [preview, setPreview] = useState<{ content: string; json: boolean }>();
   const [failed, setFailed] = useState(false);
   const scope = studies.length > 1 ? "all " + studies.length + " studies" : "this study";
   function prepare(json: boolean) {
     try {
-      const data = portable(studies.map(({ bundle, raw }) => ({
-        bundle, sha256: mode === "cited" ? bytesHash(raw) : undefined
+      const data = portable(studies.map(({ bundle, raw, reviews }) => ({
+        bundle, reviews, sha256: mode === "cited" ? bytesHash(raw) : undefined
       })), mode);
       setPreview({ content: json ? JSON.stringify(data, null, 2) + "\n" : portableMarkdown(data), json });
       setFailed(false);

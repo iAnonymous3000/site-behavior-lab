@@ -37,7 +37,7 @@ const records = (answer: string, limit: string, next: string, tests: Tests = [])
 // Match the same candidate, page and order across BOTH directions.
 // Keep request endpoints and attempted scripts out of the load metric.
 // Even a 2xx for a known script cannot establish execution or purpose.
-function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer {
+export function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer {
   const name = mode === "gpc" ? "Global Privacy Control" : "Do Not Track";
   const scripts = (f: Flow) => !f.via && isThirdParty(host, f.site) && adScripts.includes(f.route);
   const tests: Tests = [];
@@ -87,6 +87,18 @@ function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer
     "Verify the tools covered by this clause and their configuration. Repeat with " + name + " set before navigation, checking both the first request and browser signal.", !!signalLead), signalLead };
 }
 
+export function managerTest(rows: Sample[], denied = false) {
+  const entry = at(rows, "default", "entry");
+  const manager = flowMetric(entry, f => !f.via && f.route === "tag-manager");
+  const ga = qualifying(entry, (_, r) => r.kind === "ga4");
+  return compare("Successful Tag Manager container responses on the homepage · " + ratio(manager) +
+    ". Separately, GA4 responses in any context · " + ratio(ga) + ".",
+    [["Tag Manager container", manager], ["GA4 responses", ga]],
+    "A shared script host or an Analytics tag alone cannot establish a container load. A container response cannot identify which tags executed.",
+    "Review the container version, active triggers and the pages covered by the statement.",
+    denied && repeated(manager) && every(manager));
+}
+
 function compareStatement({ kind, quote }: Statement, rows: Sample[], host: string): Answer {
   const entry = at(rows, "default", "entry");
   const fresh = entry.filter(s => s.firstInProfile);
@@ -98,26 +110,17 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
     "This checks the opening browser snapshot in fresh profiles. A stored cookie can have a different purpose. A request alone cannot prove a cookie was written.",
     "Check the cookie inventory, exemptions and first write in a clean profile before interacting.", !!m.yes);
   switch (kind) {
-    case "ga-expiry": return cookieTest(rows, quote);
-    case "ga-field": return fieldTest(rows, quote);
+    case "ga-expiry": return cookieTest(rows, Number(/\b(\d+) days/i.exec(quote)![1]));
+    case "ga-field": return fieldTest(rows, /title/i.test(quote) ? "page-title" : "page-location");
     case "ga-refusal":
-    case "ga-consent": return choiceTest(rows, quote, kind === "ga-refusal");
+    case "ga-consent": return choiceTest(rows, /page views/i.test(quote), kind === "ga-refusal");
     case "identity-use": return records("The identity of a visitor cannot be inferred from these browser records.",
       "A browser identifier or a field name cannot establish how the recipient links data to a person.",
       "Request the linkage rules, access records and the configuration in effect on the study date.");
     case "dnt-ads": return adSignalTest(rows, host, "dnt");
     case "gpc-ads": return adSignalTest(rows, host, "gpc");
     case "tag-manager-use":
-    case "no-tag-manager": {
-      const manager = flowMetric(entry, f => !f.via && f.route === "tag-manager");
-      const ga = qualifying(entry, (_, r) => r.kind === "ga4");
-      return compare("Successful Tag Manager container responses on the homepage · " + ratio(manager) +
-        ". Separately, GA4 responses in any context · " + ratio(ga) + ".",
-        [["Tag Manager container", manager], ["GA4 responses", ga]],
-        "A shared script host or an Analytics tag alone cannot establish a container load. A container response cannot identify which tags executed.",
-        "Review the container version, active triggers and the pages covered by the statement.",
-        kind === "no-tag-manager" && repeated(manager) && every(manager));
-    }
+    case "no-tag-manager": return managerTest(rows, kind === "no-tag-manager");
     case "dnt-unsupported": {
       const a = collection(entry), b = collection(dnt);
       return compare("Visits with a recognized collection response by default · " + ratio(a) +
@@ -197,7 +200,7 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       // "Use" is broader than sending events. Show both time windows,
       // without treating event traffic as proof of how it was used.
       if (ga && /use google analytics/i.test(quote)) {
-        const events = choiceTest(rows, quote, true);
+        const events = choiceTest(rows, /page views/i.test(quote), true);
         const reading = events.interpretation;
         return {
           ...events, ...evidence([...events.tests, ...tests]),

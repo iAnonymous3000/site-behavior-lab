@@ -48,7 +48,7 @@ export function snapshotReview(bundle: Bundle, document: number, raw: string) {
 /** Additional, local-only veto. A supplied text can never unlock a
  * comparison the recorded evidence withheld. Never pass the text or new
  * matches back to the caller or the tool projection. */
-export function checkCopy(bundle: Bundle, document: number, raw: string, claims: Claim[]) {
+export function checkCopy(bundle: Bundle, document: number, raw: string, claims: Pick<Claim, "document" | "pointer" | "quote" | "kind" | "id" | "test" | "evidenceSha256">[]) {
   const review = snapshotReview(bundle, document, raw);
   const selected = bundle.evidence.discovery[document - 1].visit;
   const source = selected.notice!;
@@ -59,7 +59,7 @@ export function checkCopy(bundle: Bundle, document: number, raw: string, claims:
   // capture metadata. Mutating the imported evidence would break its seal.
   const reread = review.match === "normalized" && selected.detail ? inspectNotice(raw, false, true, {
     domain: partyKey(new URL(bundle.evidence.origin).hostname), blocks: [], detail: structuredClone(selected.detail),
-    scope: true, current: true, passageTests: true
+    scope: true, current: true, passageTests: true, reviewDay: bundle.evidence.startedAt.slice(0, 10)
   }) : null;
   const verified = claims.flatMap(claim => {
     const d = claim.document;

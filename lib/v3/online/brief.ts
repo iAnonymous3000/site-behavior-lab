@@ -1,4 +1,4 @@
-/** Six questions shared by the report, printable brief and offline clients.
+/** Questions shared by the report, printable brief and offline clients.
  * Keep the selected example tied to one request in one visit. Cross-profile
  * IDs are never joined. Inconclusive slots stay in the coverage table. */
 import { domainGuide } from "../domain-sources";
@@ -10,6 +10,8 @@ import { ROUTE } from "./flow-findings";
 import { incomplete } from "./coverage";
 import { beacon, noticeCandidate, shown, type Sample } from "./observations";
 import { cited } from "./references";
+import { claimChecks, readingLabel, type ScopeReview } from "./claim-check";
+import type { Hint, Parameter } from "./parameters";
 
 const unique = <T>(values: T[]) => [...new Set(values)];
 
@@ -99,7 +101,43 @@ export function destinationNotes(result: Analysis): BriefLine[] {
   return notes;
 }
 
-export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trace[]): BriefLine[] {
+const clues: Record<Hint, string> = {
+  "web-address": "web address", "page-match": "matches the test page address", "event-key": "event-like key",
+  "identifier-key": "ID-like key", "page-view": "page-view token", "title-key": "title-like key", "referrer-key": "referrer-like key"
+};
+export function describeParameters(r: Parameter) {
+  return "#" + r.position + " · " + r.method + " · " + r.site + " · " + r.owner + " · " +
+    (r.status ? "HTTP " + r.status : "no confirmed 2xx") + " · " + r.sources.join(", ") + " · " +
+    (r.hints.map(k => clues[k]).join(", ") || "no specific match") + (r.partial ? " · partial read" : "");
+}
+
+function parameterReview(samples: Sample[]): BriefLine | null {
+  const visits = samples.filter(s => s.visit?.detail?.review?.parameters);
+  if (!visits.length) return null;
+  let omitted = 0;
+  const rows = visits.flatMap(s => {
+    const data = s.visit!.detail!.review!.parameters!;
+    omitted += data.omitted;
+    return data.rows.map((r, i) => ({ r, s, path: s.path + "/detail/review/parameters/rows/" + i }));
+  });
+  const specific = rows.filter(({ r }) => r.hints.length);
+  const success = specific.filter(({ r }) => r.status !== null);
+  const first = success.find(({ r, s }) => s.usable && r.hints.includes("page-match")) ??
+    success.find(({ s }) => s.usable) ?? success[0] ?? specific[0] ?? rows[0];
+  return {
+    id: "parameters", question: "What did the request fields show, regardless of vendor?",
+    answer: "Across " + visits.length + " of " + samples.length + " planned visits, " + rows.length +
+      " requests with parameters were retained. " + specific.length + " matched a field or value pattern, " + success.length +
+      " of those with a 2xx response." + (first ? " Example · " + first.s.id + (first.s.usable ? "" : " (inconclusive visit)") +
+        " · " + describeParameters(first.r) + "." : ""),
+    limit: rows.filter(({ r }) => r.partial).length + " partial reads. " + omitted + " rows omitted at the limit. " +
+      "Includes repeat and incomplete visits. These rows can overlap other counts. Encoded inputs and unobserved traffic may be missing.",
+    next: "Check the request and its sender before attributing a purpose. A field pattern cannot identify a person or establish tracking.",
+    pointers: [...(first ? [first.path] : []), ...visits.map(s => s.path + "/detail/review/parameters")]
+  };
+}
+
+export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trace[], reviews: ScopeReview[] = []): BriefLine[] {
   const host = new URL(bundle.evidence.origin).hostname;
   const { headline, source, study } = result;
   const all = result.all.filter(s => !s.diagnostic);
@@ -114,6 +152,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
     experiments.find(p => p.format && p.fields.length) ??
     experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0] ?? direct;
   const notice = source.statements.find(s => s.review) ?? source.statements[0];
+  const reading = notice && claimChecks(bundle, result, reviews).find(c => c.id === "statement-" + notice.id);
   const noticeCheck = study.notice;
   const held = source.withheld[0];
   const contacts = all.flatMap(s => s.profile < 0 || !s.usable || !s.visit ? [] :
@@ -166,7 +205,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
       pointers: notice ? [notice.pointer] : held ? [held.pointer] : noticeCheck.samples.map(s =>
         s.usable && s.visit?.notice && noticeCandidate(s) ? s.path + "/notice" : s.path) },
     { id: "check", question: "Does the evidence support it?",
-      answer: notice?.answer ?? (held ? "Comparison withheld until the wording and scope can be verified." : source.services[0]?.answer) ??
+      answer: (notice && reading ? readingLabel(reading) + ". " + notice.answer : undefined) ?? (held ? "Comparison withheld until the wording and scope can be verified." : source.services[0]?.answer) ??
         "Unresolved. A browser record alone cannot establish what the website promised.",
       limit: notice?.limit ?? "A provider name or a missing match alone cannot establish a disclosure failure.",
       next: notice?.next ?? "Identify the exact promise and test its stated conditions against an unchanged control.",
@@ -179,6 +218,8 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
         ...(notice ? [notice.pointer] : []),
         ...missed.flatMap(c => c.samples.filter(s => s.visit).map(s => s.path)), ...evidence]) }
   ];
+  const parameters = parameterReview(result.all);
+  if (parameters) lines.push(parameters);
   return lines.map(line => ({ ...line, pointers: unique(line.pointers.length ? line.pointers :
     line.id === "statement" || line.id === "check" ? discoveries : ["/evidence/stop", ...discoveries]) }));
 }
@@ -191,6 +232,7 @@ export function alternative(line: BriefLine) {
   if (line.id.startsWith("scope-") || line.id === "statement" || line.id === "check" || line.id.startsWith("statement-") || line.id.startsWith("service-")) {
     return "The clause may apply to another product, location or purpose. A linked document could narrow its scope.";
   }
+  if (line.id === "parameters") return "Ordinary site functions can use the same field names and values.";
   if (line.id === "data") return "An apparent personal field may carry a placeholder or synthetic value.";
   if (line.id === "recipient" || line.id.startsWith("destination-")) return "A shared host may serve static content or proxy traffic for another operator.";
   return "Timing, a prior page in this profile, or a site experiment could change this observation.";

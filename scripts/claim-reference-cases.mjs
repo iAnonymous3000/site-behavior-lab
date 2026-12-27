@@ -11,7 +11,7 @@ const { asCurrent, clean, declineCase, pixel, policyFile } = lib("v3-online-fixt
 const { schedule } = lib("v3/online/schedule");
 const { blankVisit } = lib("v3/online/record");
 const { seal, openBundle } = lib("v3/online/evidence");
-const { localProjection } = lib("v3/cli/study");
+const { rehearsalProjection: localProjection } = lib("v3/cli/study");
 const { privateService, referenceService } = lib("v3/cli/private-mcp");
 
 const empty = { verdict: "abstain", cite: "none", limit: "none" };
@@ -63,9 +63,9 @@ function make([family, topic, quote, verdict, cite], i) {
   if (topic === "scope") filler.push(family === "competing" ? "We send page URLs to Google Analytics." :
     "We send your page title to Google Analytics 4.");
   const document = ["Website privacy notice", ...filler].join("\n\n");
-  const page = policyFile(document);
+  const page = policyFile(document, null, "sbl-online/10");
   const time = { tie: 6500, late: 6513, pre: 6155 }[family];
-  const f = time ? asCurrent(declineCase()) : page;
+  const f = time ? asCurrent(declineCase(), "sbl-online/10") : page;
   if (time) f.discovery.push(page.discovery[1]);
   f.intent.requestId = sha("sbl-reference-" + id).slice(0, 32);
   assert.equal(f.intent.version, "sbl-online/10");

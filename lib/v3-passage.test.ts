@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CASE_LIMIT, addStudy, encodeCase, preserveNotice } from "./v3/cases/casebook";
 import { checkCopy } from "./v3/cases/snapshot";
-import { claimChecks, selectClaim, statusText } from "./v3/online/claim-check";
+import { claimChecks, historicalChecks, selectClaim, statusText } from "./v3/online/claim-check";
 import { runSblCli } from "./v3/cli/index";
 import { localProjection, options } from "./v3/cli/study";
 import { privateService, referenceService } from "./v3/cli/private-mcp";
@@ -156,7 +156,7 @@ test("confirm the saved refusal and locate any event in the correct window", () 
   });
   const inspect = () => {
     const bundle = seal(f);
-    return claimChecks(bundle, analyze(bundle))[0];
+    return historicalChecks(bundle, analyze(bundle))[0];
   };
   const result = inspect();
   assert.equal(result.status, "conditional-conflict");
@@ -388,7 +388,8 @@ test("version 10 checks qualifications outside the quote and competing terms acr
     field(f.profiles[0].visits[0]);
     const bundle = finish(f);
     const check = claimChecks(bundle, analyze(bundle)).find(c => c.kind === "ga-field")!;
-    assert.equal(check.status, "conditional-conflict", extra);
+    assert.equal(check.status, "scope-unchecked", extra);
+    assert.equal(historicalChecks(bundle, analyze(bundle)).find(c => c.kind === "ga-field")!.status, "conditional-conflict", extra);
   }
   const older = policyFile("Website privacy notice\n\nThis section covers iOS only.\n\nWe use Google Analytics.", null, NINTH_VERSION);
   assert.equal(older.discovery[1].visit.notice?.statements[0]?.kind, "google-analytics-use");

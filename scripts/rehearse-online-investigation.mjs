@@ -51,6 +51,7 @@ const quiet = process.argv[3] === "--quiet" || directoryCase;
 const unconfirmed = process.argv[3] === "--unconfirmed";
 const variable = process.argv[3] === "--variable";
 const contexts = process.argv[3] === "--contexts";
+const parameters = process.argv[3] === "--parameters";
 const partialFields = process.argv[3] === "--partial-fields";
 const bannerSource = process.argv[3] === "--cookieyes" ? "cookieyes" :
   process.argv[3] === "--complianz" ? "complianz" : "explicit";
@@ -63,12 +64,12 @@ const eventsOnly = process.argv[3] === "--events-only";
 const fictional = process.argv[3] === "--fictional";
 const passages = fictional || process.argv[3] === "--passages";
 const notice = passages || process.argv[3] === "--notice" || continued || eventsOnly;
-assert.ok(!process.argv[3] || series || quiet || denied || variable || contexts || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
+assert.ok(!process.argv[3] || series || quiet || denied || variable || contexts || parameters || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
-const observe = !!series || notice || contexts || partialFields || variable || denied || quiet;
+const observe = !!series || notice || contexts || parameters || partialFields || variable || denied || quiet;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
   authorized: true, choices: !observe, markers: !observe, repeat
@@ -76,6 +77,16 @@ const intent = {
 const before = "238572.1436613790", after = "124163.1197218190";
 
 function html(path) {
+  if (parameters) return `<!doctype html><title>Questions</title><body style="height:2500px">
+    <h1>Community information</h1>
+    <p>Visit this page for local information and questions about our services.</p>
+    <script>
+      fetch("https://example.net/outside?some_key=" + encodeURIComponent(location.href), {mode:"no-cors"});
+      fetch("/local-metric", {method:"POST",body:JSON.stringify({event:"page_view",accountId:"fixture-secret"})});
+      fetch("/not-ok?ev=PAGE_VIEW");
+      fetch("/body", {method:"POST",body:"fixture-secret"});
+      fetch("/stat;a=1;title=fixture-secret");
+    </script></body>`;
   if (partialFields) return `<!doctype html><title>Test site</title><body style="height:2500px">
     ${path === "/" ? '<h1>Test site</h1><a href="/legal/privacy-policy">Privacy &amp; Cookie Policy</a>' :
       '<h1>Privacy &amp; Cookie Policy</h1><p>We use analytics to measure visits.</p>'}
@@ -287,6 +298,7 @@ try {
         res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8" }).end(html(url.pathname));
         return;
       }
+      if (parameters && url.pathname !== "/") return res.writeHead(url.pathname === "/not-ok" ? 503 : 204).end();
       if (partialFields && ["/collect", "/cdn-cgi/zaraz/t"].includes(url.pathname)) return res.writeHead(204).end();
       if (contexts && url.pathname !== "/") {
         const code = source => res.writeHead(200, { "content-type": "text/javascript" }).end(source);
@@ -391,6 +403,29 @@ async function rehearse(driver) {
     assert.equal(log.filter(e => e.path === "/").length, 1);
     assert.equal(evidence.discovery[0].visit.observed.status, 429);
     assert.equal(analyze(result).observed, 1);
+  } else if (parameters) {
+    const report = analyze(result);
+    assert.equal(report.all.length, 9);
+    for (const [i, sample] of report.all.entries()) {
+      const rows = sample.visit.detail.review.parameters;
+      assert.equal(rows.omitted, 0);
+      const received = log.filter(r => r.phase.number === i + 1);
+      for (const path of ["/outside", "/local-metric", "/not-ok", "/body", "/stat;a=1;title=fixture-secret"]) {
+        assert.equal(received.filter(r => r.path === path).length, 1);
+      }
+      assert.equal(rows.rows.length, 5);
+      const row = name => rows.rows.find(r => r.hints.includes(name));
+      const outside = row("web-address");
+      assert.equal(outside.site, "example.net");
+      assert.equal(outside.status, 204);
+      assert.equal(outside.hints.includes("page-match"), i !== 0);
+      assert.deepEqual(row("identifier-key").hints, ["page-view", "event-key", "identifier-key"]);
+      assert.deepEqual(row("title-key").sources, ["path"]);
+      assert.equal(rows.rows.filter(r => r.partial && r.sources.includes("body")).length, 1);
+      assert.equal(rows.rows.filter(r => r.status === null && r.hints.includes("page-view")).length, 1);
+      assert.equal(rows.rows.filter(r => r.status === 204).length, 4);
+    }
+    console.log("45 controlled inputs, 36 with 2xx responses, 9 without a confirmed 2xx. No input values retained.");
   } else if (partialFields) {
     const report = analyze(result);
     assert.ok(report.source.noticeFound);
@@ -504,15 +539,15 @@ async function rehearse(driver) {
   } else if (passages) {
     const { claimChecks } = load("v3/online/claim-check");
     const report = analyze(result);
-    assert.equal(evidence.intent.version, "sbl-online/10");
+    assert.equal(evidence.intent.version, "sbl-online/11");
     assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice"]);
     assert.equal(report.observed, fictional ? 10 : 12);
     const checks = claimChecks(result, report);
     const byKind = Object.fromEntries(checks.map(c => [c.kind, c]));
     assert.equal(checks.length, 4);
     assert.deepEqual(Object.fromEntries(checks.map(c => [c.kind, c.status])), {
-      "dnt-ads": fictional ? "inconclusive" : "observed", "ga-field": fictional ? "inconclusive" : "conditional-conflict",
-      "ga-expiry": fictional ? "inconclusive" : "conditional-conflict", "identity-use": fictional ? "inconclusive" : "outside"
+      "dnt-ads": fictional ? "inconclusive" : "observed", "ga-field": fictional ? "inconclusive" : "scope-unchecked",
+      "ga-expiry": fictional ? "inconclusive" : "scope-unchecked", "identity-use": fictional ? "inconclusive" : "outside"
     });
     const direct = check => check.pointers[0].slice(1).split("/").reduce((r, k) => r[k], result);
     if (fictional) {

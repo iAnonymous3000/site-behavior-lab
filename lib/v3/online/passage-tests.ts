@@ -58,8 +58,8 @@ function outcome(tests: Test[], interpretation: Interpretation, limit: string, n
     answer: tests.map(([name, m]) => name + " · " + ratio(m) + ".").join(" ") };
 }
 
-export function cookieTest(rows: Sample[], quote: string) {
-  const seconds = Number(/\b(\d+) days/i.exec(quote)![1]) * 86400;
+export function cookieTest(rows: Sample[], days: number) {
+  const seconds = days * 86400;
   const group = at(rows, "default", "entry").filter(s => !s.diagnostic);
   const ttl = (v: Visit) => v.observed.after?.ttl.ga ?? null;
   const observed = group.flatMap(sample => {
@@ -84,8 +84,7 @@ export function cookieTest(rows: Sample[], quote: string) {
   "Compare the first write, domain, path, renewal and deletion rules for this cookie.");
 }
 
-export function fieldTest(rows: Sample[], quote: string) {
-  const field = /title/i.test(quote) ? "page-title" : "page-location";
+export function fieldTest(rows: Sample[], field: "page-title" | "page-location") {
   const m = metric(at(rows, "default", "entry").filter(s => !s.diagnostic), (_, r) => r.fields.includes(field));
   const name = field === "page-title" ? "page title" : "page URL";
   const tests: Test[] = [["Default homepage visits with a value in the " + name + " field and an HTTP 2xx response", m]];
@@ -103,14 +102,14 @@ export function fieldTest(rows: Sample[], quote: string) {
   "Check the request mapping and the recipient’s field configuration for these pages.");
 }
 
-export function choiceTest(rows: Sample[], quote: string, after: boolean) {
+export function choiceTest(rows: Sample[], pageViewsOnly: boolean, after: boolean) {
   const primary = rows.filter(s => s.mode === "analytics-off" && !s.diagnostic);
   const choice = primary.filter(s => s.step.role === "settings");
   const reopened = primary.filter(s => s.step.role === "reopened");
   const state = refusalReadings(choice, reopened);
   const confirmed = (s: Sample) => state.confirmations.includes(s) && s.visit?.observed.after?.analytics === false;
   const saved = (s: Sample) => state.observed.includes(s) && s.visit?.observed.before?.analytics === false;
-  const event = (r: JourneyRequest) => /page views/i.test(quote) ? r.events.includes("page_view") : r.events.length > 0;
+  const event = (r: JourneyRequest) => pageViewsOnly ? r.events.includes("page_view") : r.events.length > 0;
   const during = (window: "before" | "pending" | "confirmed") => (v: Visit, r: JourneyRequest) =>
     event(r) && inChoiceWindow(v.observed, r.started, window);
   const before = metric(choice, during("before"), s => s.visit!.observed.choice !== null);

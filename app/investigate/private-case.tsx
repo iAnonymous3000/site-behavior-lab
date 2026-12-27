@@ -4,7 +4,7 @@ import { memo, useId, useMemo, useEffect, useLayoutEffect, useRef, useState } fr
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import {
-  acceptTransfer, addStudy, annotate, encodeCase, makeBrief, pinnedEntries, preserveNotice, readPrivateFile,
+  acceptTransfer, addStudy, annotate, encodeCase, makeBrief, pinnedEntries, preserveNotice, readPrivateFile, reviewPassage, studyReviews,
   CASE_LIMIT, NOTE_LIMIT, INTERPRETATION, MAX_STUDIES,
   type Activity, type Actor, type Casebook, type Original
 } from "@/lib/v3/cases/casebook";
@@ -14,13 +14,17 @@ import { FILE_BYTES, repeats, requiresUS } from "@/lib/v3/online/protocol";
 import { networkSummary, pageConflict } from "@/lib/v3/online/location";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
+import { OnlineReport } from "./online-report";
+import type { Objections } from "./passage-review";
+import { reviewLabels } from "@/lib/v3/online/claim-check";
+import { SelectedText } from "./selected-text";
 import { EvidenceCopy } from "./evidence-copy";
 import { downloadText } from "./downloads";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 
 const labels = {
-  snapshot: "Policy text snapshot", handover: "Receive a case with a checkpoint",
+  review: "Passage decision", selection: "Private question", snapshot: "Policy text snapshot", handover: "Receive a case with a checkpoint",
   original: "Original evidence added", note: "Reviewer note", passage: "Dated policy excerpt",
   reply: "Operator reply", correction: "Correction", transfer: "Transfer record",
   timestamp: "External timestamp reference", key: "Key fingerprint checked", reminder: "Next check", brief: "Counts-only copy created"
@@ -250,22 +254,26 @@ const History = memo(function History({ book }: { book: Casebook }) {
       "Checkpoint mismatch. Check the edition.")}</div>
     <ol>{book.log.map(e => <li key={e.sha256}>
       <strong>{labels[e.action]}</strong> · Study {1 + book.studies.findIndex(s => s.sha256 === e.study)} · {e.actor} · {e.at}
+      {e.action === "review" && <p>{e.passage} · {reviewLabels[e.decision]}{e.snapshot && " · Copy from entry " + e.snapshot}</p>}
+      {e.action === "selection" && <p>Copy from entry {e.snapshot} · {e.test} · Characters {e.start + 1}–{e.end}</p>}
       {e.action === "handover" && <p>From {e.from} to {e.actor}. Matched the preceding checkpoint.</p>}
       {e.action === "snapshot" ? <details>
         <summary>Review private text and match</summary>
         <NoticeMatch study={book.studies.find(study => study.sha256 === e.study)!} document={e.document} copy={e.note} />
         <pre tabIndex={0} role="region" aria-label="Private policy text">{e.note}</pre>
       </details> : e.note && <p className={c.note}>{e.note}</p>}
-      {e.reference && <p>{e.action === "snapshot" ? "Pasted text" : e.action === "handover" ? "Received case checkpoint" :
+      {e.reference && <p>{e.action === "review" ? "Document" : e.action === "selection" ? "Selected text" : e.action === "snapshot" ? "Pasted text" : e.action === "handover" ? "Received case checkpoint" :
         e.action === "brief" ? "Copy" : e.action === "key" ? "Key" : e.action === "timestamp" ? "External receipt" : "Canonical evidence"} SHA-256 · <code>{e.reference}</code></p>}
       <p>Entry SHA-256 · <code>{e.sha256}</code></p>
     </li>)}</ol>
   </details>;
 });
 
-type Inputs = { initial: Casebook; fresh: boolean; show: (study: Original | null) => void; onDirty: (dirty: boolean) => void };
-export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
+type Inputs = { initial: Casebook; fresh: boolean; onDirty: (dirty: boolean) => void };
+export function CasePanel({ initial, fresh, onDirty }: Inputs) {
   const [book, setBook] = useState(initial);
+  const [reading, show] = useState(fresh);
+  const readingTitle = useRef<HTMLDivElement>(null);
   const [selected, select] = useState(initial.studies.length - 1);
   const [operation] = useState(() => new LatestClientOperation());
   const [busy, setBusy] = useState(false);
@@ -308,13 +316,13 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
       return next;
     }, {
       onStart: () => { setBusy(true); setError(""); },
-      onSuccess: value => { setBook(value); select(value.studies.length - 1); show(null); },
+      onSuccess: value => { setBook(value); select(value.studies.length - 1); show(false); },
       onError: issue => setError(issue instanceof SignatureUnavailable ? issue.message :
         "Choose a later, distinct online evidence file for the same final origin, up to 8 MiB. The existing case was kept."),
       onSettled: () => setBusy(false)
     });
   }
-  return <section className={c.casebook} aria-label="Private case">
+  return <><section className={c.casebook} aria-label="Private case">
     <h2 tabIndex={-1} ref={title}>Private case · <bdi>{new URL(run.origin).hostname}</bdi></h2>
     <p>Only in this tab. Save a private file before leaving. It contains originals and all notes in plain text.
       Keep it somewhere protected. Interpretation · {INTERPRETATION}.</p>
@@ -353,7 +361,7 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
     <fieldset disabled={busy} className={c.studies}>
       <legend>Evidence and notes</legend>
       <label>Study to review
-        <select value={selected} disabled={draft} onChange={e => { select(Number(e.currentTarget.value)); show(null); }}>
+        <select value={selected} disabled={draft} onChange={e => { select(Number(e.currentTarget.value)); show(false); }}>
           {book.studies.map((item, i) => <option key={item.sha256} value={i}>{i + 1} · {item.bundle.evidence.startedAt}</option>)}
         </select>
       </label>
@@ -365,35 +373,47 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
         <p className={s.notice}>Unsigned original. The issuer cannot be identified from the digest.</p>}
       <div className={s.actions}>
         <button type="button" onClick={() => downloadText(study.raw, "study-" + (selected + 1) + ".json", "application/json")}>Save exact original</button>
-        <button type="button" onClick={() => show(study)}>Read selected report</button>
+        <button type="button" onClick={() => {
+          show(true); requestAnimationFrame(() => readingTitle.current?.focus());
+        }}>Read selected report</button>
       </div>
       {selected > 0 && <Difference first={book.studies[selected - 1]} second={study} />}
       <Annotation key={"note-" + selected} book={book} change={change} index={selected} draft={entry} onDraft={setEntry} />
+      <SelectedText key={selected} book={book} index={selected} change={change} />
       <Brief key={"brief-" + selected} book={book} change={change} index={selected} />
-      {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint} studies={book.studies} />}
+      {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint} studies={book.studies.map((s,i) => ({ ...s, reviews: studyReviews(book,i) }))} />}
       <History book={book} />
     </fieldset>
     <p className={s.muted}>Up to three chronological studies of the same site and 100 log entries. Retest only with current permission.
       Automatic comparisons require the same signed scanner revision and matching checks.
       Reopen a saved case from Investigate a website.</p>
-  </section>;
+  </section>
+    {reading && <div ref={readingTitle} tabIndex={-1}>
+      <OnlineReport key={study.sha256} bundle={study.bundle} original={study.raw} imported
+        reviewCase={{ book, index: selected, change, disabled: busy || draft }} />
+    </div>}
+  </>;
 }
 
-export function StartCase({ raw, onStart }: { raw: string; onStart: (casebook: Casebook) => void }) {
+export function StartCase({ raw, objections, onStart }: { raw: string; objections: Objections; onStart: (casebook: Casebook) => void }) {
   const [operation] = useState(() => new LatestClientOperation());
   useEffect(() => () => operation.cancel(), [operation]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   return <div className={s.actions}>
     <button type="button" disabled={pending} onClick={() => {
-      void operation.run(() => addStudy(null, raw), {
+      void operation.run(async () => {
+        let book = await addStudy(null, raw);
+        for (const [item, issue] of objections) book = reviewPassage(book, 0, item, issue);
+        return book;
+      }, {
         onStart: () => { setPending(true); setFailed(false); },
         onSuccess: onStart,
         onError: () => setFailed(true),
         onSettled: () => setPending(false)
       });
     }}>Start a private case</button>
-    <span className={s.muted}>Add notes, compare a later study or share a counts-only copy.</span>
+    <span className={s.muted}>Keep objections, review scope against a saved copy or compare a later study.</span>
     {failed && <span role="alert">Could not recheck the original. Keep the evidence file.</span>}
   </div>;
 }

@@ -10,7 +10,7 @@ import { noticeCoverage, type Reference } from "./observations";
 import type { Basis, Interpretation } from "./passage-tests";
 import { evidenceRows } from "./references";
 
-export const CHECKER = "sbl-claim/1";
+export const CHECKER = "sbl-claim/2";
 export const tests = ["product", "choice", "signal", "cookie", "field", "records", "scope"] as const;
 type Test = typeof tests[number];
 type Source = Analysis["source"];
@@ -108,7 +108,7 @@ function anchor(bundle: Bundle, d: Passage | Held) {
   const context = held ? d.context : passage;
   const statement = held ? d.statement : d;
   return {
-    schema: CHECKER, proposer: "built-in rule", evidenceSha256: bundle.sha256, protocol: bundle.evidence.intent.version,
+    schema: "sbl-claim/1" as const, proposer: "built-in rule", evidenceSha256: bundle.sha256, protocol: bundle.evidence.intent.version,
     origin: bundle.evidence.origin, studyStarted: bundle.evidence.startedAt,
     id: (held ? "scope-" : "statement-") + d.id, pointer: d.pointer, kind: statement.kind, quote: statement.quote,
     document: { id: sample.id, path: sample.step.path, pointer: sample.path + "/notice",
@@ -142,7 +142,9 @@ function related(a: Passage, b: Pick<Passage, "kind" | "quote">) {
 const challenge = "Check the publisher, date, exceptions, product and time window. Record any disagreement with the original rows.";
 const attribution = "The quotation and scope come from recorded text. A match cannot establish a legal violation or compliance.";
 
-export function claimChecks(bundle: Bundle, report: Analysis) {
+/** Preserve the exact readings used by the two frozen experiments. A
+ * measurement basis alone cannot resolve whether a clause applies. */
+export function historicalChecks(bundle: Bundle, report: Analysis) {
   check(report.evidenceSha256 === bundle.sha256);
   const source = report.source;
   const incomplete = noticeCoverage(report.all).incomplete || report.study.truncated || !!source.gaps.length;
@@ -177,8 +179,54 @@ export function claimChecks(bundle: Bundle, report: Analysis) {
   return [...eligible, ...held];
 }
 
+export type HistoricalClaim = ReturnType<typeof historicalChecks>[number];
+export const decisions = ["applies", "scope", "exception", "attribution", "timing", "uncertain"] as const;
+export type Decision = typeof decisions[number];
+export const reviewLabels: Record<Decision, string> = {
+  applies: "Investigator confirmed applicability",
+  scope: "Another page, product or audience",
+  exception: "An exception or date may change the meaning",
+  attribution: "The destination or purpose is uncertain",
+  timing: "The choice or time window is uncertain",
+  uncertain: "Applicability remains uncertain"
+};
+
+// Only a validated private case can supply decisions. No client option,
+// site text, local tool call or scanner receipt supplies this judgement.
+export type ScopeReview = {
+  evidence: string; document: string; id: string; decision: Decision; superseded?: boolean; temporary?: boolean;
+};
+
+export function claimChecks(bundle: Bundle, report: Analysis, reviews: readonly ScopeReview[] = []) {
+  return historicalChecks(bundle, report).map(c => {
+    const review = reviews.findLast(r => r.evidence === bundle.sha256 && r.id === c.id &&
+      r.document === c.document.normalizedSha256);
+    const decision = review?.superseded ? undefined : review?.decision;
+    const held = c.test === "scope" || !!c.exceptions.length;
+    const confirmed = !held && decision === "applies";
+    const challenged = !!decision && decision !== "applies";
+    const scope = {
+      state: challenged ? "disputed" : held ? "withheld" : confirmed ? "confirmed" : "unchecked",
+      explanation: review?.temporary ? "Comparison paused. The supplied copy did not verify this passage." :
+        challenged ? "Investigator objection · " + reviewLabels[decision] :
+        held ? "Comparison withheld. Check the source and coverage." :
+        confirmed ? reviewLabels.applies + " in an unsigned private case." :
+        review?.superseded ? "Scope not checked against the later copy" : "Scope not checked"
+    } as const;
+    const status = challenged || held && c.status !== "outside" ? "inconclusive" as const :
+      !confirmed && c.status === "conditional-conflict" ? "scope-unchecked" as const : c.status;
+    return { ...c, schema: CHECKER, scope, status,
+      attribution: "The scanner records observations. Applicability is a separate investigator judgement. " +
+        "Neither establishes a legal violation or compliance." };
+  });
+}
+
 export type Claim = ReturnType<typeof claimChecks>[number];
+export function readingLabel(c: Claim) {
+  return c.status === "scope-unchecked" ? c.scope.explanation : statusText[c.status] + " · " + c.scope.explanation;
+}
 export const statusText: Record<Claim["status"], string> = {
+  "scope-unchecked": "Scope not checked",
   "conditional-conflict": "Possible conflict under the stated assumption",
   observed: "Browser observation recorded", "not-observed": "No match observed in the covered window",
   inconclusive: "Inconclusive", "not-tested": "Not tested", outside: "Outside browser observation"

@@ -2,6 +2,7 @@ import { reducedHost, MAX_REQUESTS } from "../journey/evidence";
 import { bool, check, distinct, list, number, object, oneOf, optional, text } from "../journey/shape";
 import { partyKey, partyRegistrableDomain } from "../../domain-utils";
 import { contexts, type Contexts } from "./contexts";
+import { parameters, validateParameters } from "./parameters";
 import type { Visit } from "./record";
 import { entityPolicyAliasesV3 } from "../entity-catalog";
 import { ambiguous, nameList } from "./notice-names";
@@ -38,12 +39,16 @@ const reviewFields = {
 const third = object(reviewFields);
 const fourth = object({ ...reviewFields, contexts: optional(contexts) });
 const seventh = object({ ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool });
-const ninth = object({ ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool,
+const tracked = { ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool,
   additionalLinks: list(oneOf("cookie-notice", "vendors"), 2),
-  emptyPosts: list(number(1, MAX_REQUESTS), MAX_REQUESTS), contextExcess: number(0, MAX_REQUESTS) });
+  emptyPosts: list(number(1, MAX_REQUESTS), MAX_REQUESTS), contextExcess: number(0, MAX_REQUESTS) };
+const ninth = object(tracked);
+const eleventh = object({ ...tracked, parameters });
 export type Review = ReturnType<typeof third> & { contexts?: Contexts | null; incompleteRoutes?: boolean;
-  additionalLinks?: ReturnType<typeof ninth>["additionalLinks"]; emptyPosts?: number[]; contextExcess?: number };
+  additionalLinks?: ReturnType<typeof ninth>["additionalLinks"]; emptyPosts?: number[]; contextExcess?: number;
+  parameters?: ReturnType<typeof parameters> };
 export function reviewShape(value: unknown): Review {
+  if (value && typeof value === "object" && Object.hasOwn(value, "parameters")) return eleventh(value);
   if (value && typeof value === "object" && Object.hasOwn(value, "additionalLinks")) return ninth(value);
   if (value && typeof value === "object" && Object.hasOwn(value, "incompleteRoutes")) return seventh(value);
   return value && typeof value === "object" && Object.hasOwn(value, "contexts") ? fourth(value) : third(value);
@@ -56,6 +61,7 @@ export const supporting = (role: string) => role === "vendors" || role === "cook
 export function validateReview(visit: Visit) {
   const review = visit.detail?.review;
   if (!review) return;
+  validateParameters(visit);
   if (review.contexts) {
     for (const row of review.contexts.rows) {
       if (row.site) check(partyRegistrableDomain(row.site) === row.site);

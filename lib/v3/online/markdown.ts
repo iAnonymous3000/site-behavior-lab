@@ -1,4 +1,4 @@
-import { claimChecks, statusText } from "./claim-check";
+import { claimChecks, readingLabel, type ScopeReview } from "./claim-check";
 import { DESTINATION_COUNTS } from "./visit-windows";
 import { noticeWarning } from "./notice";
 import { controlName } from "./record";
@@ -8,11 +8,11 @@ import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, requestInventory, STOP } from "./observations";
 import { describeFlow, writerLabel } from "./flow-findings";
-import { destinationNotes, investigationBrief, traces } from "./brief";
+import { destinationNotes, describeParameters, investigationBrief, traces } from "./brief";
 import { evidenceRows } from "./references";
 import { keyFingerprint } from "./signature";
 
-export function markdown(bundle: Bundle, result: Analysis) {
+export function markdown(bundle: Bundle, result: Analysis, reviews: ScopeReview[] = []) {
   const f = bundle.evidence;
   const lines = [
     "# Privacy investigation of " + new URL(f.intent.origin).hostname, "",
@@ -69,8 +69,8 @@ export function markdown(bundle: Bundle, result: Analysis) {
   const keys = (Object.keys(METRICS) as (keyof typeof METRICS)[]).filter(k =>
     !["stripe", "account", "tags"].includes(k) || result.matrix.some(m => m.metrics[k].yes));
   const host = new URL(f.origin).hostname;
-  const answers = investigationBrief(bundle, result, result.all.flatMap(s => traces(s, host)));
-  lines.push("## Six questions about this study", "");
+  const answers = investigationBrief(bundle, result, result.all.flatMap(s => traces(s, host)), reviews);
+  lines.push("## Questions about this study", "");
   for (const line of answers) lines.push("### " + line.question, "", line.answer, "",
     line.limit, "", line.next, "", "Evidence · " + line.pointers.map(p => "`" + p + "`").join(", "), "");
   lines.push("## Visits by condition", "",
@@ -119,14 +119,15 @@ export function markdown(bundle: Bundle, result: Analysis) {
         " · Text block " + t.block + " · Block SHA-256 " + t.sha256),
       "  - " + item.pointers.map(p => "`" + p + "`").join(", "));
   }
+  const claims = claimChecks(bundle, result, reviews);
   for (const d of result.source.withheld) {
-    lines.push("", "### " + d.id + " · Withheld from comparison", "", "> " + d.statement.quote, "", d.reasonText,
+    const assessment = claims.find(c => c.id === "scope-" + d.id)!;
+    lines.push("", "### " + d.id + " · Withheld from comparison", "", "> " + d.statement.quote, "", readingLabel(assessment), "", d.reasonText,
       "", d.sample.id + " · `" + f.origin + d.sample.step.path + "` · `" + d.pointer + "`",
       ...(d.passage.sha256 ? ["Passage" + (d.passage.block ? " block " + d.passage.block : "") +
         " · SHA-256 `" + d.passage.sha256 + "`"] : []),
       ...(d.context.block !== d.passage.block ? ["Context block " + d.context.block + " · SHA-256 `" + d.context.sha256 + "`"] : []), "");
   }
-  const claims = claimChecks(bundle, result);
   for (const d of result.source.statements) {
     const item = claims.find(c => c.id === "statement-" + d.id)!;
     lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
@@ -134,7 +135,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
       "", "Statement · `" + d.pointer + "` · " + result.page(d.sample),
       "", (d.review ? "Review in context. " : "") + d.answer, "", d.limit, "", "Follow up · " + d.next, "");
     lines.push(item.schema + " · " + item.id + " · " + item.test, "", item.question, "",
-      "**" + statusText[item.status] + "**", "", ...item.exceptions, item.observation ?? "",
+      "**" + readingLabel(item) + "**", "", ...item.exceptions, item.observation ?? "",
       "Assumption · " + item.assumption, "", "Counterevidence and limits · " + item.counter, "",
       item.attribution, "", item.challenge, "");
     if (item.observation) lines.push("Supporting row · `" + item.pointers[0] + "`", "");
@@ -145,13 +146,18 @@ export function markdown(bundle: Bundle, result: Analysis) {
   const reviewed = result.all.filter(s => s.visit?.detail?.review);
   if (reviewed.length) {
     lines.push("", "## Request paths and field categories", "",
-      "Selected successful responses from the page and, when available, frames and service workers. Fields are classified by name. Only a page match compares a value with the exact public test address. " +
+      "Route matches require a 2xx response. Request field rows also show attempts. A page match compares an address with the public test page. Only fixed categories are kept. " +
       "A script response cannot prove execution. A Set-Cookie header can overwrite or delete a cookie and can be rejected.", "");
     for (const s of reviewed) {
       const r = s.visit!.detail!.review!;
       lines.push("- " + s.id + " · " + writerLabel(s.visit!));
       for (const [i, field] of r.flows.entries()) lines.push("- " + s.id + " · " + describeFlow(s, field) +
         " · `" + s.path + "/detail/review/flows/" + i + "`");
+      if (r.parameters) {
+        for (const [i, row] of r.parameters.rows.entries()) lines.push("- Request fields · " + s.id + " · " +
+          describeParameters(row) + " · `" + s.path + "/detail/review/parameters/rows/" + i + "`");
+        if (r.parameters.omitted) lines.push("- " + s.id + " · additional field rows omitted · " + r.parameters.omitted);
+      }
       if (r.limited || r.incompleteRoutes || r.incompleteFields) lines.push("- " + s.id + " · partial route or field coverage");
     }
   }

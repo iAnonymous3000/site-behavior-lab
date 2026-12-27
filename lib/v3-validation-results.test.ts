@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import React from "react";
-import { ONLINE_VERSION } from "./v3/online/protocol";
+import { WEB_VERSION } from "./v3/online/protocol";
 import { claimChecks } from "./v3/online/claim-check";
 import { checkCopy } from "./v3/cases/snapshot";
 import { analyze } from "./v3/online/analysis";
@@ -121,7 +121,7 @@ test("published visitor counts replay from every named set of loopback studies a
   const { priorOnlineReceiver, onlineReceiver, receiverReplay, replayResults, fieldAccuracy } = await route.GET().json();
   assert.equal(fieldAccuracy, null);
   assert.equal(receiverReplay.format, "sbl-loopback-replay/1");
-  assert.equal(receiverReplay.producer, ONLINE_VERSION);
+  assert.equal(receiverReplay.producer, WEB_VERSION);
   assert.equal(receiverReplay.latestReplay, replayResults.core.protocol);
   assert.equal(replayResults.sameFixture, false);
   assert.equal(replayResults.sameCoreEvaluator, true);
@@ -325,8 +325,8 @@ test("the two policy examples bind the exact text, receiver counts and reader an
     assert.equal(copy.verified.length, qualified ? 0 : 4);
     assert.equal(checkCopy(study, 2, entries[1 - i].notice, checks).verified.length, 0);
     assert.deepEqual(Object.fromEntries(checks.map(c => [c.kind, c.status])), {
-      "ga-field": qualified ? "inconclusive" : "conditional-conflict",
-      "ga-expiry": qualified ? "inconclusive" : "conditional-conflict",
+      "ga-field": qualified ? "inconclusive" : "scope-unchecked",
+      "ga-expiry": qualified ? "inconclusive" : "scope-unchecked",
       "dnt-ads": qualified ? "inconclusive" : "observed", "identity-use": qualified ? "inconclusive" : "outside"
     });
     assert.equal(report.all.some(s => s.diagnostic), false);

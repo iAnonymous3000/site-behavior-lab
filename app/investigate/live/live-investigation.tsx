@@ -12,7 +12,7 @@ import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/clie
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { DOCUMENT } from "@/lib/v3/online/observations";
 import {
-  INVESTIGATION_COST, INVESTIGATION_LIMITS, ONLINE_VERSION, RUN_MS, visitCeiling, siteMessage, websiteOrigin
+  INVESTIGATION_COST, INVESTIGATION_LIMITS, WEB_VERSION, RUN_MS, visitCeiling, siteMessage, websiteOrigin
 } from "@/lib/v3/online/protocol";
 import type { Progress } from "@/lib/v3/online/record";
 import { VisitReviewBoundary } from "../inspector";
@@ -147,7 +147,7 @@ export function LiveInvestigation({ base }: { base: string }) {
       if (signal.aborted) cancel();
       else signal.addEventListener("abort", cancel, { once: true });
       return requestInvestigation(scannerApiUrl, {
-        origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers,
+        origin, authorized: true, version: WEB_VERSION, requestId, choices: eligible && choices, markers,
         repeat: eligible && choices && repeat, ...(requireUS ? { requireUS: true as const } : {})
       }, token, key.trim(), requestedStop.signal, p => { if (!signal.aborted) setUpdate(p); },
       (LIVE_SCAN_API_BASE || window.location.origin) === "https://scan.sitebehavior.org")

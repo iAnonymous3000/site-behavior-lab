@@ -9,7 +9,7 @@ import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
 import { passageOnly, analyticsPurpose, eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, hasNoticeScope, hasPassageTests, hasContextRequests, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, hasNoticeScope, hasPassageTests, hasParameterReview, hasContextRequests, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { directRefusal, embeddedRefusal, partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -67,6 +67,8 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
+  const review = visit.detail?.review;
+  check(!!review?.parameters === (hasParameterReview(version) && !!review?.additionalLinks));
   if (visit.detail?.review?.additionalLinks) check(hasNoticeScope(version));
   if (visit.detail?.review?.incompleteRoutes !== undefined) check(hasNetworkAccounting(version));
   if (visit.detail?.scrollMoved !== undefined) check(hasNetworkAccounting(version) && o.scroll !== null);

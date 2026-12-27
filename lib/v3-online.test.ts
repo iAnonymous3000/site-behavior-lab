@@ -1310,8 +1310,8 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
 });
 
 test("a complete claim keeps its own subject, conditions, section and stated date distinct from retrieval", () => {
-  const f = policyFile("Last updated December 19, 2026\n\nOur settings affect “retargeting.” " + adsPromise);
-  f.startedAt = "2026-12-20T09:00:00.000Z";
+  const f = policyFile("Last updated December 19, 2026\n\nOur settings affect “retargeting.” " + adsPromise,
+    null, undefined, "2026-12-20T09:00:00.000Z");
   const report = analyze(seal(f));
   const [s] = report.source.statements;
   assert.equal(s.kind, "dnt-ads");
@@ -3266,7 +3266,7 @@ test("each study version reopens through both case formats with original bytes, 
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const path = join(folder, "evidence.json"), pin = join(folder, "public.json");
   const versions = [LEGACY_VERSION, ...signedVersions] as const;
-  assert.deepEqual(versions, Array.from({ length: 10 }, (_, i) => "sbl-online/" + (i + 1)));
+  assert.deepEqual(versions, Array.from({ length: 11 }, (_, i) => "sbl-online/" + (i + 1)));
   for (const version of versions) {
     const file = measured();
     let raw: string;

@@ -5,7 +5,7 @@ import { blankVisit, type Case } from "./v3/online/record";
 import { schedule, type VisitStep } from "./v3/online/schedule";
 import type { Purpose } from "./v3/online/discovery";
 import { inspectNotice } from "./v3/online/notice";
-import { LEGACY_VERSION, ONLINE_VERSION, hasPassageTests, NINTH_VERSION, TENTH_VERSION, type Intent } from "./v3/online/protocol";
+import { LEGACY_VERSION, ONLINE_VERSION, hasPassageTests, hasParameterReview, ELEVENTH_VERSION, NINTH_VERSION, TENTH_VERSION, type Intent } from "./v3/online/protocol";
 
 export const intent: Intent = {
   version: LEGACY_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
@@ -56,9 +56,9 @@ export function pixel(v: ReturnType<typeof blankVisit>, destination: string, suc
   return row;
 }
 
-export function asCurrent(file: Case) {
+export function asCurrent(file: Case, version: typeof TENTH_VERSION | typeof ELEVENTH_VERSION = ONLINE_VERSION) {
   file.location = { placement: "US", before: { country: "US", state: "CA" }, after: { country: "US", state: "CA" } };
-  file.intent = { ...file.intent, version: ONLINE_VERSION, repeat: false };
+  file.intent = { ...file.intent, version, repeat: false };
   for (const visit of [...file.discovery.map(d => d.visit), ...file.profiles.flatMap(p => p.visits)]) {
     const detail = blankVisit(visit.document, visit.observed, true).detail!;
     if (visit.observed.confirmed !== null) detail.confirmedMode = state().mode;
@@ -69,8 +69,10 @@ export function asCurrent(file: Case) {
 
 export const adsPromise = "If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the website.";
 
-export function policyFile(text = adsPromise, related: string | null = null, version: typeof NINTH_VERSION | typeof TENTH_VERSION = ONLINE_VERSION) {
+export function policyFile(text = adsPromise, related: string | null = null,
+  version: typeof NINTH_VERSION | typeof TENTH_VERSION | typeof ELEVENTH_VERSION = ONLINE_VERSION, startedAt?: string) {
   const f = asCurrent(base());
+  if (startedAt) f.startedAt = startedAt;
   f.intent = { ...intent, version, choices: false, markers: false, repeat: false };
   const reviewVisit = (s: VisitStep, mode: Variant = "default") => {
     const v = clean(s, mode);
@@ -78,7 +80,8 @@ export function policyFile(text = adsPromise, related: string | null = null, ver
     return v;
   };
   const visit = reviewVisit(step("notice"));
-  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail!, scope: true, passageTests: hasPassageTests(version) });
+  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail!, scope: true, passageTests: hasPassageTests(version),
+    reviewDay: hasParameterReview(version) ? f.startedAt.slice(0, 10) : undefined });
   f.discovery.push({ visit, path: "/privacy" });
   f.related = related;
   f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));

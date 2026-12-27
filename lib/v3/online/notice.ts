@@ -167,7 +167,32 @@ function competingTerm(statement: Statement, line: string) {
   return false;
 }
 
-function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean, passageTests: boolean) {
+// Version 11 and private rechecks. A restriction on the notice can apply
+// across paragraph breaks. These are reasons to stop for review, never
+// positive evidence of applicability. An ad placement is not an attribution.
+function adContext(line: string) {
+  return line.replace(/\b(?:ad|advertisement) (?:that )?we (?:ran|placed) on (?:another|a different) website\b/gi, "advertisement");
+}
+
+function reviewQualifier(line: string, date: ReturnType<typeof statedDate>, day: string) {
+  const wording = adContext(line);
+  const existing = documentQualifier(wording);
+  if (existing) return existing;
+  if (/^menu\s*[:.]?$/i.test(line)) return null;
+  if (/\b(?:this (?:notice|policy|version) (?:was replaced|expired|was in effect until)|kept for historical reference|a newer version of this (?:notice|policy))\b/i.test(line)) return "example";
+  if ((/^(?:last )?(?:updated|effective)\b/i.test(line) && (!date || date.day > day || !statedDate(line))) ||
+      /\b(?:this (?:notice|policy) (?:takes effect|becomes effective|will be effective)|in force from)\b/i.test(line)) return "exception";
+  const subject = /\b(?:this (?:notice|policy|section)|these terms)\b/i;
+  if (/\b(?:our|this|the) website has a separate (?:privacy )?(?:notice|policy)\b/i.test(line)) return "exception";
+  for (const phrase of line.split(/(?<=[.!?])\s+/)) {
+    if (!subject.test(phrase)) continue;
+    if (/\b(?:applies|covers|is limited to|is for|concern|describes)\b.{0,110}\b(?:mobile apps?|mobile applications?|the app alone|not (?:this|our) website)\b/i.test(phrase)) return "exception";
+    if (/\b(?:applies to|applies only to|is for|covers|is limited to) (?:residents? of|(?:[a-z]+ ){0,3}(?:residents?|applicants?|students|employees|members|signed-in users))\b/i.test(phrase)) return "region";
+  }
+  return passageQualifier(wording, date);
+}
+
+function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean, passageTests: boolean, reviewDay?: string) {
   const date = passageTests ? statedDate(source) : null;
   const lines = source.split("\n");
   const byKind = new Map<Statement["kind"], { statement: Statement; block: number; repeats: boolean }>();
@@ -180,7 +205,8 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
       // The subject itself can be fictitious, even if the heading just
       // says "privacy policy". A distant footer can govern every clause.
       const fictionalSubject = passageTests && /\b(?:fictional|fictitious|hypothetical|imaginary) (?:service|website|site|app|application|product|company|business|organi[sz]ation|publisher|agency|operator)\b/i.test(line);
-      const reason = fictionalSubject ? "example" : documentQualifier(line) ?? (passageTests ? passageQualifier(line, date) : null);
+      const reason = fictionalSubject ? "example" : reviewDay ? reviewQualifier(line, date, reviewDay) :
+        documentQualifier(line) ?? (passageTests ? passageQualifier(line, date) : null);
       if (reason && (!scope || reason === "example" || (reason === "exception" && scope.reason === "region"))) {
         scope = { ...point(block), reason };
       }
@@ -213,7 +239,7 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
     for (const i of [block, block - 1, block + 1, block - 2, block + 2]) {
       if (i < 0 || i >= lines.length) continue;
       const wording = i === block ? lines[i].replace(statement.quote, "") : lines[i];
-      const flag = nearbyQualifier(wording);
+      const flag = nearbyQualifier(reviewDay ? adContext(wording) : wording);
       if (flag) { reason = flag; context = i; break; }
     }
     if (scope && (!reason || scope.reason === "example")) { reason = scope.reason; context = scope.block - 1; }
@@ -288,16 +314,16 @@ export const normalizeNotice = (value: string) => value.replace(/\r/g, "").split
   .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 
 export function inspectNotice(body: string, truncated: boolean, identified = false,
-  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean; current?: boolean; passageTests?: boolean }): Notice {
+  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean; current?: boolean; passageTests?: boolean; reviewDay?: string }): Notice {
   const rendered = normalizeNotice(body);
   const blocks = extra?.blocks.map(normalizeNotice).filter(Boolean) ?? [];
   const source = [rendered, ...blocks].join("\n");
   const current = extra?.current ?? !!extra?.scope;
   const passageTests = current && !!extra?.passageTests;
-  const candidates = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
-    extra?.detail.review?.contexts !== undefined, !!extra?.scope, current, passageTests);
+  const candidates = truncated ? [] : matches(extra?.reviewDay ? adContext(source) : source, extra?.domain ?? "", !!extra?.detail.review,
+    extra?.detail.review?.contexts !== undefined, !!extra?.scope, current, passageTests).filter(s => source.includes(s.quote));
   const { withheld, scope } = extra?.scope && identified && !truncated ?
-    scopedStatements(source, extra.domain, candidates, current, passageTests) : { withheld: [], scope: null };
+    scopedStatements(source, extra.domain, candidates, current, passageTests, extra.reviewDay) : { withheld: [], scope: null };
   const statements = scope ? [] : candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
   if (extra) {
     if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;

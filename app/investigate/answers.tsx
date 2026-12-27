@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import type { ScopeReview } from "@/lib/v3/online/claim-check";
 import type { Analysis } from "@/lib/v3/online/analysis";
 import { alternative, investigationBrief, traces, type Trace } from "@/lib/v3/online/brief";
 import type { Bundle } from "@/lib/v3/online/evidence";
@@ -98,15 +99,15 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
   </details>;
 }
 
-export function Answers({ bundle, ...props }: Props & { bundle: Bundle }) {
+export function Answers({ bundle, reviews, ...props }: Props & { bundle: Bundle; reviews: ScopeReview[] }) {
   const { report } = props;
   const { rows, brief } = useMemo(() => {
     const host = new URL(bundle.evidence.origin).hostname;
     const rows = report.all.flatMap(s => traces(s, host));
-    return { rows, brief: investigationBrief(bundle, report, rows) };
-  }, [bundle, report]);
+    return { rows, brief: investigationBrief(bundle, report, rows, reviews) };
+  }, [bundle, report, reviews]);
   return <section>
-    <h3 id="investigation-answers" tabIndex={-1}>Six questions about this study</h3>
+    <h3 id="investigation-answers" tabIndex={-1}>Questions about this study</h3>
     <p>Start with one example. Expand any answer to check its limits and the original rows.</p>
     {brief.map(line => <details key={line.id} className={c.answer}>
       <summary>{line.question}</summary>

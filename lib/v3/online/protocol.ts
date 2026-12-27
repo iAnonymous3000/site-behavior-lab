@@ -15,13 +15,18 @@ export const SEVENTH_VERSION = "sbl-online/7";
 export const EIGHTH_VERSION = "sbl-online/8";
 export const NINTH_VERSION = "sbl-online/9";
 export const TENTH_VERSION = "sbl-online/10";
-export const ONLINE_VERSION = TENTH_VERSION;
-export const hasPassageTests = (version?: string) => version === TENTH_VERSION;
+export const ELEVENTH_VERSION = "sbl-online/11";
+export const ONLINE_VERSION = ELEVENTH_VERSION;
+// The public form stays on the last supported version while readers and
+// the container roll out. Switch only after the provider serves both.
+export const WEB_VERSION = TENTH_VERSION;
+export const hasParameterReview = (version?: string) => version === ELEVENTH_VERSION;
+export const hasPassageTests = (version?: string) => version === TENTH_VERSION || hasParameterReview(version);
 export const hasNoticeScope = (version?: string) => version === NINTH_VERSION || hasPassageTests(version);
 export const hasContextRequests = (version?: string) => version === EIGHTH_VERSION || hasNoticeScope(version);
 export const hasNetworkAccounting = (version?: string) => version === SEVENTH_VERSION || hasContextRequests(version);
 export const hasPartialFields = (version: string | undefined) => version === SIXTH_VERSION || hasNetworkAccounting(version);
-const locatedVersions = [FOURTH_VERSION, FIFTH_VERSION, SIXTH_VERSION, SEVENTH_VERSION, EIGHTH_VERSION, NINTH_VERSION, TENTH_VERSION] as const;
+const locatedVersions = [FOURTH_VERSION, FIFTH_VERSION, SIXTH_VERSION, SEVENTH_VERSION, EIGHTH_VERSION, NINTH_VERSION, TENTH_VERSION, ELEVENTH_VERSION] as const;
 export const signedVersions = [SECOND_VERSION, THIRD_VERSION, ...locatedVersions] as const;
 export const hasLocation = (version: string) => locatedVersions.some(v => v === version);
 export const hasReview = (version: string) => version === THIRD_VERSION || hasLocation(version);
