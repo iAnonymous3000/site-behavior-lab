@@ -13,7 +13,8 @@ import { CASE_LIMIT, openCase, readPrivateFile, type Casebook, type Original } f
 import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
 import { useLeaveWarning } from "./use-leave-warning";
-import type { CaseRows } from "@/lib/v3/cases/library";
+import type { CaseRows, Library } from "@/lib/v3/cases/edition";
+import { unpackPageReportV3, type PageReportV3 } from "@/lib/v3/report-page-props";
 import { PublicLookup, SiteSearch } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
 import { VisitInspector, VisitReviewBoundary, VisitSwitch, SavedComparison } from "./inspector";
@@ -64,9 +65,14 @@ function FileDetails({ file, kind, heading }: {
   </div>;
 }
 
-export function InspectionDesk({ example, base = "", rows }: { example: InspectionFile | null; base?: string; rows: CaseRows }) {
+export function InspectionDesk({ example: packed, base = "", rows, edition }: {
+  example: { report: PageReportV3; sha256: string } | null; base?: string; rows: CaseRows; edition: Library;
+}) {
+  const [example] = useState<InspectionFile | null>(() => packed && {
+    sha256: packed.sha256, report: unpackPageReportV3(packed.report)
+  });
   const [operation] = useState(() => new LatestClientOperation());
-  const [first, setFirst] = useState(example);
+  const [first, setFirst] = useState<InspectionFile | null>(example);
   const [online, setOnline] = useState<{ bundle: Bundle; raw: string } | null>(null);
   const [book, setBook] = useState<{ value: Casebook; fresh: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -218,7 +224,7 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
       Printed selection · Other visits, tabs, results and private notes may be omitted. Keep the original evidence files.
       {error && " A file failed to open. This is the previous evidence."}
     </p>}
-    {lookupOrigin && <PublicLookup key={lookupOrigin} origin={lookupOrigin} base={base} rows={rows} />}
+    {lookupOrigin && <PublicLookup edition={edition} key={lookupOrigin} origin={lookupOrigin} base={base} rows={rows} />}
     {book && <VisitReviewBoundary key={revision}>
       <CasePanel initial={book.value} fresh={book.fresh} onDirty={setDirty} show={value => {
         setSelected(value);

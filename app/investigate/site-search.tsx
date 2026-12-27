@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { scanPrefillHref } from "@/lib/scan-prefill";
 import { websiteOrigin } from "@/lib/v3/online/protocol";
 import { cases, ledger } from "@/lib/v3/cases/questions";
-import { archiveScope, federalCount, history, lookup, publications, reviewMetadata, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
+import { archiveScope, federalCount, lookupIn, reviewIn, sourceUrl, type CaseRows, type Library, type Baseline as SearchResult } from "@/lib/v3/cases/edition";
 import { publishedReportLink, publishedSummaryUrl } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
 import { FederalRegistration } from "@/app/_components/v3/DomainSource";
@@ -63,7 +63,7 @@ export function SiteSearch({ base, onSearch, onLookup }: {
   </div>;
 }
 
-function Baseline({ item, base }: { item: Published; base: string }) {
+function Baseline({ item, base }: { item: SearchResult; base: string }) {
   const link = publishedReportLink(item.id, { staticExport: STATIC_EXPORT, basePath: base, scanApiBase: LIVE_SCAN_API_BASE });
   const earlier = item.earlier;
   return <article>
@@ -111,9 +111,9 @@ function Baseline({ item, base }: { item: Published; base: string }) {
   </article>;
 }
 
-export function PublicLookup({ origin, base, rows }: { origin: string; base: string; rows: CaseRows }) {
+export function PublicLookup({ origin, base, rows, edition }: { origin: string; base: string; rows: CaseRows; edition: Library }) {
   const domain = new URL(origin).hostname;
-  const { report, review, federal, registration, archive } = lookup(domain);
+  const { report, review, federal, registration, archive } = lookupIn(edition, domain);
   const summary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const result = summary.current;
@@ -134,7 +134,7 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
         archive ? `${archive.count} archived ${archive.count === 1 ? "visit" : "visits"} · Latest ${archive.date.slice(0, 10)} UTC. No current baseline.` :
         "No matching public scan in this snapshot."}</p>
     </div>
-    {review && <ReviewCards item={review} {...reviewMetadata(review)} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
+    {review && <ReviewCards item={review} {...reviewIn(edition, review)} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
     {report && <Baseline item={report} base={base} />}
     {archive && <div className={c.directory}>
       <strong>Historical evidence · {archive.domain}</strong>
@@ -152,7 +152,7 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
     {registration && <div className={c.directory}><FederalRegistration record={registration} /></div>}
     {!report && <article>
       <h2>What you can still check</h2>
-      <p>We have {publications.length} current baselines, an older archive covering {history.length} sites and a directory of {federalCount} federal homepages.
+      <p>We have {edition.publications.length} current baselines, an older archive covering {edition.history.length} sites and a directory of {federalCount} federal homepages.
         Missing coverage tells us nothing about this website’s practices.</p>
       <ol>
         <li>Read the privacy and cookie notices. Follow links to service providers and definitions. Record the wording, date and pages it covers.</li>
