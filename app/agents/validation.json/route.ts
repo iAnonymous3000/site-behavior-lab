@@ -1,4 +1,4 @@
-import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "@/app/methodology/validation-data";
+import { publishedCoverage, controlledSample, currentReplay, previousReplay, reviewControls, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "@/app/methodology/validation-data";
 import { siteUrl } from "@/lib/site-url";
 import { evaluateV3Detectors } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
@@ -10,6 +10,8 @@ export const dynamic = "force-static";
 export function GET(): Response {
   const publication = publishedCoverage();
   const policy = policyExamples();
+  const controls = reviewControls();
+  const links = (data: typeof policy) => data.examples.map(({ id, url, sha256, bytes }) => ({ id, url, sha256, bytes }));
   return Response.json({
     schema: "sbl-validation/1",
     methodology: siteUrl("/methodology/#validation"),
@@ -21,11 +23,14 @@ export function GET(): Response {
     // Keep the v1 fields above pinned to the original December 25 and 26 comparisons.
     receiverReplay: receiverReplay(),
     replayResults: currentReplay(),
-    policyExamples: { ...policy, examples: policy.examples.map(({ id, url, sha256, bytes }) => ({ id, url, sha256, bytes })) },
+    previousReplayResults: previousReplay(),
+    policyExamples: { ...policy, examples: links(policy) },
+    reviewControls: { ...controls, examples: links(controls) },
     fieldAccuracy: null,
     limits: [
       "No independent field labels. Do not infer accuracy from coverage or repeatability.",
       "Receiver totals cover selected routes on controlled pages. Two recovered page views still lack a verified sender.",
+      "The policy and parameter controls use synthetic sites. Only the investigator can confirm applicability in a private case.",
       "The message tests include known development examples and inspection limits.",
       "Each detector's miss denominator is truePositive + falseNegative. False alarms use trueNegative + falsePositive.",
       "Interpretation compares source records with the current findings. The typing phase marker is not a network cutoff."

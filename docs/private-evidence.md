@@ -81,17 +81,22 @@ a site, a date, quoted text and supporting rows. Treat it as private.
 Use the file pin and key options above when available.
 
 ```sh
-node bin/sbl.mjs check public/verification/policy-direct-v10.json --disclosure cited --study 1
-node bin/sbl.mjs check public/verification/policy-direct-v10.json --disclosure cited --study 1 --passage statement-D2.2 --test field
+node bin/sbl.mjs check public/verification/policy-direct-v11.json --disclosure cited --study 1
+node bin/sbl.mjs check public/verification/policy-direct-v11.json --disclosure cited --study 1 --passage statement-D2.2 --test field
 ```
 
-These examples use the [direct synthetic notice](../public/verification/policy-direct-v10.json).
-The field check finds a page-title parameter and a 204 response. Open
-the [qualified study](../public/verification/policy-qualified-v10.json)
+These examples use the [direct synthetic notice](../public/verification/policy-direct-v11.json).
+The field check finds a page-title parameter and a 204 response.
+The original study returns `scope-unchecked`. To see a later decision,
+run the check on the saved private case that contains it.
+
+Open the [qualified study](../public/verification/policy-qualified-v11.json)
 and list its passages again. The page-title sentence now appears as
 `scope-D2.W2` with test `scope`. The last paragraph describes a fictional
 service. All four passages stay out of the comparison even with a
 matching copy. The response remains in the visit evidence.
+The [earlier examples](../public/verification/policy-examples-v10.json)
+remain available to compare the same passages across protocols.
 
 The first command lists the available pairs of passage ID and test.
 Use an exact pair from your file in the second command. For a case,
@@ -220,7 +225,7 @@ one assisted answer turned an unresolved question about scope into a
 claim that nothing was observed.
 
 ```sh
-node bin/sbl.mjs evidence-mcp public/verification/policy-direct-v10.json --disclosure references
+node bin/sbl.mjs evidence-mcp public/verification/policy-direct-v11.json --disclosure references
 ```
 
 This mode offers two tools. `overview` lists study numbers, passage IDs

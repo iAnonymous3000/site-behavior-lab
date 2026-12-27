@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { WEB_VERSION } from "@/lib/v3/online/protocol";
+import { ONLINE_VERSION } from "@/lib/v3/online/protocol";
 import { siteUrl } from "@/lib/site-url";
 import { auditV3Coverage } from "@/lib/v3/measurement-coverage";
 import type { controlledPairs } from "../../research/v3-fieldwork/controlled-pairs";
@@ -29,7 +29,7 @@ export function controlledSample() {
 // Keep archived versions independent of the current producer. Study
 // contents are only downloaded on request.
 export function receiverReplay() {
-  const source = "https://github.com/iAnonymous3000/site-behavior-lab/blob/8c81f458b0381ad9a276ab883668aae669d64b9f";
+  const source = "https://github.com/iAnonymous3000/site-behavior-lab/blob/4acd82e91cdfb57e19d2df9e09f866b32ec3d0fe";
   const file = (id: string, protocol: string, recording: string, expected: string) => {
     const pathname = "/verification/receiver-" + recording + ".json.gz";
     const bytes = readFileSync(path.join(process.cwd(), "public", pathname));
@@ -39,12 +39,14 @@ export function receiverReplay() {
   };
   return {
     format: "sbl-loopback-replay/1", compression: "gzip", verifier: source + "/scripts/verify-receiver-samples.py",
-    producer: WEB_VERSION, latestReplay: "sbl-online/9", sourceRevision: "8c28065b3e9f8c362bd20678a20ec0966a81d106",
+    producer: ONLINE_VERSION, latestReplay: "sbl-online/11", sourceRevision: "9e4a10fb15e8822ebe4c62630cd0bf863b6cf01b",
     archives: [
       file("v7-core", "sbl-online/7", "2026-12-25", "60ba38cf51e79408ed592ae30da7064c38a89531fc12578649a039e1b5eab649"),
       file("v8-core", "sbl-online/8", "2026-12-26", "97a5921f8479812fa0e60f78db62f743ab546b06af42ee0c5da36a2cd7425f64"),
       file("v9-core", "sbl-online/9", "2026-12-26-v9", "3b9773f928f1c7751d7a2628fc52798e7748710401aaa31d69db6d3f074704f5"),
-      file("v9-extensions", "sbl-online/9", "2026-12-26-v9-extensions", "fecaf6bcf6321e77e2d328e72ed9804cd9a5cd35cfe567c087860445cc75a64b")
+      file("v9-extensions", "sbl-online/9", "2026-12-26-v9-extensions", "fecaf6bcf6321e77e2d328e72ed9804cd9a5cd35cfe567c087860445cc75a64b"),
+      file("v11-core", "sbl-online/11", "2026-12-27-v11", "a7725c7e51265cd419148a7c97160209e267541f88f325f80e9be285c1c779e3"),
+      file("v11-extensions", "sbl-online/11", "2026-12-27-v11-extensions", "cc2ae8e979eb2991bd1795a44a690329d18f46abf5c40ab957ae1e07c06822ad")
     ]
   };
 }
@@ -61,7 +63,7 @@ export function previousOnlineSample() {
   );
 }
 
-export function currentReplay() {
+export function previousReplay() {
   const core = retained<typeof import("../../research/v3-fieldwork/controlled-online-2026-12-26-v9.json")>(
     "controlled-online-2026-12-26-v9.json", "1e4d7c7174adf43da60ded8ce01c4bb08ab2564421b6cbdb7f8201e0ccfaf1eb"
   );
@@ -74,22 +76,47 @@ export function currentReplay() {
     sameFixture: core.fixtureSha256 === prior.fixtureSha256 };
 }
 
+export function currentReplay() {
+  const core = retained<typeof import("../../research/v3-fieldwork/controlled-online-2026-12-27-v11.json")>(
+    "controlled-online-2026-12-27-v11.json", "0ed0c9ec7bc080ba56558ebe39327e044b59b9d170909843c7630ca40df34c1a"
+  );
+  const extensions = retained<typeof import("../../research/v3-fieldwork/controlled-online-2026-12-27-v11-extensions.json")>(
+    "controlled-online-2026-12-27-v11-extensions.json", "a796c8d918d7ac840e33bc552a0f9b0803135865c55226253639a0fa6d2126f0"
+  );
+  const prior = previousReplay().core;
+  return { core, extensions, comparedWith: prior.protocol,
+    sameCoreEvaluator: core.evaluatorSha256 === prior.evaluatorSha256,
+    sameFixture: core.fixtureSha256 === prior.fixtureSha256 };
+}
+
+function checkedFile(name: string, expected: string) {
+  const bytes = readFileSync(path.join(process.cwd(), "public", "verification", name));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (sha256 !== expected) throw new Error("Controlled study changed");
+  return { bytes, link: { url: siteUrl("/verification/" + name), sha256, bytes: bytes.length } };
+}
+
+function noticeStudy({ id, file, sha256, notice }: { id: string; file: string; sha256: string; notice: string }) {
+  return { id, ...checkedFile(file, sha256).link, notice };
+}
+
 // Preserve these unsigned, closed-fixture originals separately from
 // both the 13-scenario replay and real publications. An agent needs
 // only the identities and links until someone chooses a study.
 export function policyExamples() {
-  const verification = (name: string) => readFileSync(path.join(process.cwd(), "public", "verification", name));
-  const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
-  const index = "policy-examples-v10.json";
-  const bytes = verification(index);
-  const sha256 = hash(bytes);
-  if (sha256 !== "507bd75457980b1ea88107f1ab436ae9b7d620849c1ebb9fe78d4fd298f2967e") throw new Error("Controlled policy examples changed");
+  const { bytes, link } = checkedFile("policy-examples-v10.json", "507bd75457980b1ea88107f1ab436ae9b7d620849c1ebb9fe78d4fd298f2967e");
   const record: typeof import("../../public/verification/policy-examples-v10.json") = JSON.parse(bytes.toString());
-  const examples = record.examples.map(({ id, file, sha256, notice }) => {
-    const study = verification(file);
-    if (hash(study) !== sha256) throw new Error("Controlled policy study changed");
-    return { id, url: siteUrl("/verification/" + file), sha256, bytes: study.length, notice };
-  });
   return { scope: record.scope, protocol: record.protocol, sourceRevision: record.sourceRevision,
-    counterUrl: siteUrl("/verification/" + index), sha256, examples };
+    counterUrl: link.url, sha256: link.sha256, examples: record.examples.map(noticeStudy) };
+}
+
+export function reviewControls() {
+  const { bytes, link } = checkedFile("review-controls-v11.json", "67288e1adc8809ed3adfeff7a076ecd2d36f651dbaed3c69d974c96471aa2b2b");
+  const record: typeof import("../../public/verification/review-controls-v11.json") = JSON.parse(bytes.toString());
+  const { file, sha256, sourceRevision, receiver } = record.parameters;
+  return { scope: record.scope, protocol: record.protocol, sourceRevision: record.sourceRevision,
+    counterUrl: link.url, sha256: link.sha256, examples: record.examples.map(noticeStudy),
+    parameters: { ...checkedFile(file, sha256).link, sourceRevision, visits: receiver.length,
+      sent204: receiver.reduce((n, r) => n + r.inputs.sent204, 0),
+      sent503: receiver.reduce((n, r) => n + r.inputs.sent503, 0) } };
 }

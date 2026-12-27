@@ -65,7 +65,9 @@ or [connect an assistant](docs/public-evidence.md) to the public evidence only.
 **Can you check a policy promise?** Try [two synthetic studies](https://sitebehavior.org/methodology/#policy-examples).
 Open each file in Investigate and choose **Site statements**. The same
 page-title response calls for a different reading when the notice describes
-a fictional service. You can inspect the request, question the scope and
+a fictional service. A matching copy verifies the text. Applicability
+stays open until an investigator reviews the scope in a private case.
+You can inspect the request, record an objection and
 [repeat a check locally](docs/private-evidence.md#check-one-statement)
 with `sbl check` or the read-only `check_claim` tool. No model is required.
 An assistant can [find a passage by reference](docs/private-evidence.md#ask-an-assistant-to-find-a-passage)
@@ -160,7 +162,7 @@ a new scan.
    show how request counts and third-party domains varied on a fixed
    sample. The [local controls](docs/post-rc1-checks.md) test the scanner
    against known page behavior. You can also [replay browser visits
-   against the server counts in four archives](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
+   against the server counts in six archives](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
    offline to see which requests the scanner missed.
 
 For each limit, the [catalog page](https://sitebehavior.org/catalog/) says

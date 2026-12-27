@@ -323,7 +323,7 @@ their page-label comparison and cannot establish a verified scanner region.
 ## Reading a version 11 study
 
 `sbl-online/11` changes the measurements available to online investigations.
-The form can continue to request the previous version during rollout.
+The public form requests this protocol. Earlier files retain their original format.
 Read the version inside each downloaded file. The single-page scanner
 has its own version. The two formats answer different questions.
 
@@ -376,8 +376,11 @@ authorized study and retain both originals.
 ### Check a policy passage
 
 Try the [two downloadable policy studies](https://sitebehavior.org/methodology/#policy-examples)
-or open their [offline files and receiver counts](../public/verification/policy-examples-v10.json)
-from the repository. These unsigned examples use a local fixture.
+or open the [current index](../public/verification/review-controls-v11.json)
+and [version 10 index](../public/verification/policy-examples-v10.json)
+from the repository. The current index also links a separate request
+field test. To [check the counts offline](../research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline),
+use the digest for that version. These unsigned examples use a local fixture.
 The sender names are test labels. No visitor or real vendor took part.
 
 In the report, open **Site statements**. Read the quote, study date,

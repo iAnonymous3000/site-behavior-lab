@@ -316,10 +316,11 @@ function Detail({ record }: { record: Reference }) {
         <p>{sourceLabel(item)}<br />{destinationLabel(sample, item)}</p>
       </div>)}
     </details>}
-    {v.detail?.review?.parameters && <details key={sample.id + "-parameters"}>
+    {v.detail?.review?.parameters && <details key={sample.id + "-parameters"} open={record.parameters ? true : undefined}>
       <summary>Request fields across vendors · {v.detail.review.parameters.rows.length} retained</summary>
       <p>These are field and value patterns. They can overlap the requests below. A matching key alone cannot identify a visitor or the purpose of a request.</p>
-      {v.detail.review.parameters.rows.map((row, i) => <p key={row.position}>{describeParameters(row)}
+      {v.detail.review.parameters.rows.map((row, i) => <p key={row.position}>
+        {record.parameters?.includes(row) && <strong>Referenced by this finding · </strong>}{describeParameters(row)}
         <br /><code>{sample.path}/detail/review/parameters/rows/{i}</code></p>)}
       {!!v.detail.review.parameters.omitted && <p>Additional rows omitted · {v.detail.review.parameters.omitted}</p>}
     </details>}

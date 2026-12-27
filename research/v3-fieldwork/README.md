@@ -676,14 +676,20 @@ a new private directory and run
 
 ```sh
 dir="$(mktemp -d)"
+export SBL_RECEIVER_COUNTS=1
 node scripts/rehearse-online-investigation.mjs "$dir/plain.json" --passages
 node scripts/rehearse-online-investigation.mjs "$dir/example.json" --fictional
+node scripts/rehearse-online-investigation.mjs "$dir/fields.json" --parameters
 ```
 
 Download the [published examples and instructions](https://sitebehavior.org/methodology/#policy-examples).
-Keep both study files and the manifest. The independent Python command
-checks the pinned index and both originals, matches the notice text and
-compares every selected count. It verifies browser lifetime separately.
+Keep the two policy studies, request field study and manifest together.
+The [standalone Python commands](../investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
+check the pinned indexes and saved originals, match the notice text and
+compare selected counts. They verify browser lifetime separately.
+Version 11 adds the request field exercise. It includes an HTTP error
+and a body whose contents are unavailable. Neither can establish a
+successful event with a known meaning.
 The studies use driver visit numbers for these checks. They do not use
 the server tickets of the separate generated comparison above.
 
@@ -716,6 +722,15 @@ come from browser interception. This test grants no ability to accept
 on a hosted investigation and makes no claim about a server.
 
 ## Synthetic interpretation rehearsal
+
+The following two trials reproduce the original version 1 checker on
+version 10 synthetic inputs. They predate investigator scope decisions.
+Their results do not measure the current reader. Replaying either exact
+published receipt checks the original source digests after undoing only the
+explicit protocol and historical checker bindings in its case generator.
+The studies, questions, prompts, references, tool outputs and scores must
+still match. A new registration pins the current source files. Use new
+cases and a separate evaluation to measure the current checker.
 
 The [case generator](../../scripts/claim-rehearsal-cases.mjs) and
 [runner](../../scripts/claim-rehearsal.mjs) use 16 invented configurations
@@ -925,7 +940,7 @@ second script with `freeze`, `collect` and `score` as above. A rerun
 uses familiar cases. A new evaluation needs new questions and a new
 registration.
 
-### Visit-order sensitivity
+## Visit-order sensitivity
 
 The [plan](visit-order-plan.md), [calculation](visit-order.ts) and
 [results](visit-order-2026-12-27.json) compare three schedules under

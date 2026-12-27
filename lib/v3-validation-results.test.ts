@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import React from "react";
-import { WEB_VERSION } from "./v3/online/protocol";
+import { siteUrl } from "./site-url";
+import { ONLINE_VERSION } from "./v3/online/protocol";
 import { claimChecks } from "./v3/online/claim-check";
+import { studyView } from "./v3/cases/portable";
 import { checkCopy } from "./v3/cases/snapshot";
 import { analyze } from "./v3/online/analysis";
 import { openDownload } from "./v3/online/evidence";
@@ -118,23 +120,30 @@ test("agent validation separates field accuracy from constructed cases and repla
 
 test("published visitor counts replay from every named set of loopback studies and socket receipts", async () => {
   const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
-  const { priorOnlineReceiver, onlineReceiver, receiverReplay, replayResults, fieldAccuracy } = await route.GET().json();
+  const { priorOnlineReceiver, onlineReceiver, receiverReplay, replayResults, previousReplayResults, fieldAccuracy } = await route.GET().json();
   assert.equal(fieldAccuracy, null);
   assert.equal(receiverReplay.format, "sbl-loopback-replay/1");
-  assert.equal(receiverReplay.producer, WEB_VERSION);
+  assert.equal(receiverReplay.producer, ONLINE_VERSION);
   assert.equal(receiverReplay.latestReplay, replayResults.core.protocol);
   assert.equal(replayResults.sameFixture, false);
   assert.equal(replayResults.sameCoreEvaluator, true);
+  assert.equal(replayResults.comparedWith, previousReplayResults.core.protocol);
+  assert.equal(replayResults.core.protocol, ONLINE_VERSION);
+  assert.equal(replayResults.core.scenarios + replayResults.extensions.scenarios, 17);
+  assert.equal(replayResults.core.visits + replayResults.extensions.visits, 313);
+  assert.deepEqual(replayResults.core.gaps, []);
+  assert.deepEqual(replayResults.extensions.gaps, []);
   const recordings = new Map([
     ["v7-core", priorOnlineReceiver], ["v8-core", onlineReceiver],
-    ["v9-core", replayResults.core], ["v9-extensions", replayResults.extensions]
+    ["v9-core", previousReplayResults.core], ["v9-extensions", previousReplayResults.extensions],
+    ["v11-core", replayResults.core], ["v11-extensions", replayResults.extensions]
   ]);
   assert.deepEqual(receiverReplay.archives.map((a: { id: string }) => a.id).sort(), [...recordings.keys()].sort());
   for (const archive of receiverReplay.archives) {
     const expected = recordings.get(archive.id)!;
     assert.equal(archive.protocol, expected.protocol);
     const file = "public" + new URL(archive.url).pathname.replace(/^.*\/verification\//, "/verification/");
-    assert.ok(new URL(archive.url).pathname.endsWith(file.slice("public".length)));
+    assert.equal(archive.url, siteUrl(file.slice("public".length)));
     const bytes = readFileSync(file);
     assert.equal(bytes.length, archive.bytes);
     assert.equal(createHash("sha256").update(bytes).digest("hex"), archive.sha256);
@@ -180,7 +189,7 @@ test("published visitor counts replay from every named set of loopback studies a
       }
       assert.equal(JSON.stringify(original), text);
     }
-    if (archive.id === "v9-extensions") {
+    if (archive.id.endsWith("-extensions")) {
       assert.deepEqual([...subjects].sort(), ["directory", "frame-banner", "partial-fields", "shadow-banner"]);
       assert.deepEqual([totals.visits, totals.matchingNonzero, totals.matchingZeros, totals.routeChecks], [59, 54, 438, 492]);
     } else assert.ok(subjects.has("contexts"));
@@ -230,7 +239,12 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes("After a 3-second wait · 8 of 8 visits"));
   assert.ok(html.includes("4.5 seconds"));
   for (const name of ["direct", "qualified", "examples"]) assert.ok(html.includes("policy-" + name + "-v10.json"));
-  assert.ok(html.includes("verify-receiver-samples.py"));
+  for (const file of ["policy-direct-v11.json", "policy-qualified-v11.json", "parameter-shapes-v11.json",
+    "review-controls-v11.json", "receiver-2026-12-27-v11.json.gz", "receiver-2026-12-27-v11-extensions.json.gz"]) {
+    assert.ok(html.includes("/verification/" + file));
+  }
+  assert.ok(html.includes("verify-receiver-samples.py --review"));
+  assert.ok(html.includes("verify-receiver-samples.py --policy"));
   assert.ok(html.includes("receiver-2026-12-26-v9.json.gz"));
   assert.ok(html.includes("receiver-2026-12-26-v9-extensions.json.gz"));
   assert.ok(html.includes("The December 25 run missed two page views"));
@@ -288,15 +302,17 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(changed.includes("read 3 policies. Only 2 visits"));
 });
 
-test("the two policy examples bind the exact text, receiver counts and reader answers to the public studies", async () => {
+for (const version of [10, 11]) test("policy examples bind the text, receiver counts and reader answers in protocol " + version, async () => {
   const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
-  const { policyExamples: index } = await route.GET().json();
+  const data = await route.GET().json();
+  const index = version === 10 ? data.policyExamples : data.reviewControls;
+  const metadata = version === 10 ? "policy-examples-v10.json" : "review-controls-v11.json";
   const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  const manifest = readFileSync("public/verification/policy-examples-v10.json");
+  const manifest = readFileSync("public/verification/" + metadata);
   assert.equal(index.sha256, digest(manifest));
-  assert.equal(index.protocol, "sbl-online/10");
+  assert.equal(index.protocol, "sbl-online/" + version);
   assert.match(index.sourceRevision, /^[0-9a-f]{40}$/);
-  assert.ok(index.counterUrl.endsWith("/verification/policy-examples-v10.json"));
+  assert.equal(index.counterUrl, siteUrl("/verification/" + metadata));
   const entries = JSON.parse(manifest.toString()).examples;
   assert.equal(entries.length, 2);
   assert.equal(index.examples.length, 2);
@@ -306,8 +322,8 @@ test("the two policy examples bind the exact text, receiver counts and reader an
     const item = index.examples[i];
     const qualified = !!i;
     assert.equal(item.id, qualified ? "qualified" : "direct");
-    assert.equal(example.file, "policy-" + item.id + "-v10.json");
-    assert.ok(item.url.endsWith("/verification/" + example.file));
+    assert.equal(example.file, "policy-" + item.id + "-v" + version + ".json");
+    assert.equal(item.url, siteUrl("/verification/" + example.file));
     assert.ok(!("notice" in item));
     const data = readFileSync("public/verification/" + example.file);
     assert.equal(item.sha256, digest(data));
@@ -358,5 +374,64 @@ test("the two policy examples bind the exact text, receiver counts and reader an
         assert.ok(v.observed.after!.ttl.ga! > 12 * 86400 + 1);
       }
     }
+  }
+});
+
+test("online request controls separate arrival, successful response, unknown status and opaque fields", async () => {
+  const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
+  const { reviewControls, fieldAccuracy } = await route.GET().json();
+  const { parameters: link } = reviewControls;
+  const index = JSON.parse(readFileSync("public/verification/review-controls-v11.json", "utf8"));
+  const data = readFileSync("public/verification/parameter-shapes-v11.json");
+  assert.equal(fieldAccuracy, null);
+  assert.equal(link.sha256, createHash("sha256").update(data).digest("hex"));
+  assert.equal(link.bytes, data.length);
+  assert.equal(link.url, siteUrl("/verification/parameter-shapes-v11.json"));
+  assert.deepEqual([link.visits, link.sent204, link.sent503], [9, 36, 9]);
+  assert.equal(index.parameters.sha256, link.sha256);
+  assert.deepEqual(index.parameters.receiver.length, 9);
+  assert.match(link.sourceRevision, /^[0-9a-f]{40}$/);
+  const raw = data.toString("utf8");
+  const bundle = await openDownload(raw);
+  assert.equal(bundle.evidence.intent.version, ONLINE_VERSION);
+  assert.equal(bundle.evidence.origin, "https://example.org");
+  assert.ok(!bundle.receipt);
+  const visits = analyze(bundle).all;
+  assert.equal(visits.length, 9);
+  for (const [i, sample] of visits.entries()) {
+    assert.ok(sample.usable);
+    const fields = sample.visit!.detail!.review!.parameters!;
+    assert.equal(fields.omitted, 0);
+    assert.equal(fields.rows.length, 5);
+    const hints = (kind: (typeof fields.rows)[number]["hints"][number]) =>
+      fields.rows.filter(r => r.hints.includes(kind));
+    const successes = fields.rows.filter(r => r.status === 204);
+    const missing = fields.rows.filter(r => r.status === null);
+    assert.equal(hints("page-match").length, Number(i > 0));
+    assert.deepEqual(hints("page-view").map(r => r.status).sort(), [204, null]);
+    assert.equal(hints("web-address")[0].site, "example.net");
+    assert.equal(hints("title-key")[0].sources[0], "path");
+    const opaque = successes.filter(r => r.partial && r.sources.includes("body") && !r.hints.length);
+    assert.deepEqual(index.parameters.receiver[i], { visit: i + 1, inputs: {
+      address: hints("web-address").length, identifier: hints("identifier-key").length, title: hints("title-key").length,
+      opaque: opaque.length, unconfirmed: missing.length, sent204: successes.length, sent503: 1
+    } });
+  }
+  const cited = studyView(bundle, "cited");
+  const line = cited.questions.find(q => q.id === "parameters")!;
+  assert.match(line.answer, /45 requests with parameters were retained\. 36 matched a field or value pattern, 27 of those with a 2xx response/);
+  assert.match(line.pointers[0], /\/detail\/review\/parameters\/rows\/\d+$/);
+  for (const pointer of line.pointers) {
+    const target = pointer.split("/").slice(1).reduce((v, key) => v[key], JSON.parse(raw));
+    assert.ok(target.hints?.includes("page-match") || target.rows?.length === 5);
+  }
+  assert.doesNotMatch(JSON.stringify(studyView(bundle, "reduced")), /example\.net|parameters\/rows|page-view token/);
+  // Development can serve the four download links on localhost. Allow only
+  // those exact links in this index. The underlying evidence gets no exception.
+  const links = new Set(["review-controls", "policy-direct", "policy-qualified", "parameter-shapes"]
+    .map(name => siteUrl("/verification/" + name + "-v11.json")));
+  const metadata = JSON.stringify(reviewControls, (_, value) => links.has(value) ? null : value);
+  for (const text of [raw, metadata, JSON.stringify(cited), JSON.stringify(index)]) {
+    assert.doesNotMatch(text, /some_key|fixture-secret|accountId|localhost|127\.0\.0\.1|\/private\/|\/Users\//);
   }
 });

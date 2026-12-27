@@ -5,7 +5,7 @@ import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger
 import { sitePagesBasePath } from "@/lib/site-url";
 import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "./validation-data";
+import { publishedCoverage, controlledSample, currentReplay, previousReplay, reviewControls, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -86,7 +86,10 @@ function ControlledChecks() {
   const online = onlineSample();
   const prior = previousOnlineSample();
   const replay = receiverReplay();
-  const policy = policyExamples();
+  const previous = previousReplay();
+  const earlier = policyExamples();
+  const policy = reviewControls();
+  const { parameters } = policy;
   const { core, extensions } = currentReplay();
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
@@ -122,18 +125,22 @@ function ControlledChecks() {
     <h3>Did the online investigation record what reached the test server?</h3>
     <p>Current collector · <code>{replay.producer}</code>. Latest core replay · <code>{replay.latestReplay}</code>.
       The 13 core scenarios used {core.visits} controlled visits per run.</p>
-    <ul>{[prior, online, core].map(run => <li key={run.protocol}>
+    <ul>{[prior, online, previous.core, core].map(run => <li key={run.protocol}>
       <code>{run.protocol}</code> · <strong>{run.observed.pageViews} of {run.received.pageViews} page views</strong> recorded ·{" "}
       {run.matchingNonzero} nonzero and {run.matchingZeros.toLocaleString("en-US")} zero counts matched ·{" "}
       {run.gaps.length} differences
     </li>)}</ul>
     <p>The December 25 run missed two page views from a dedicated worker. Both December 26 runs
-      include the responses. Only the test page identifies their sender. Versions 8 and 9 used
-      different fixture code and the same core evaluator.</p>
-    <p>The four extra version 9 cases cover a same-origin frame, an open shadow root,
-      a notice directory and partially read fields. Across {extensions.visits} separate visits,{" "}
+      and the December 27 replay include the responses. Only the test page identifies their sender.
+      Versions 8, 9 and 11 used different fixture code and the same core evaluator.</p>
+    <p>Four extra cases cover a same-origin frame, an open shadow root, a notice directory and partially
+      read fields. The last case adds two counters. Across {extensions.visits} separate visits in version 11,{" "}
       {extensions.matchingNonzero} nonzero and {extensions.matchingZeros} zero counts matched.
-      The last case adds two counters. These checks cannot establish a field error rate.</p>
+      The version 9 recordings are also available below.</p>
+    <p>In all {core.scenarios + extensions.scenarios} version 11 exercises, the browser made{" "}
+      {core.visits + extensions.visits} visits. We checked {core.headerChecks + extensions.headerChecks} document
+      headers and {core.collectionComparisons + extensions.collectionComparisons} groups of visits against the local
+      server. The same site can behave differently on a later visit. These checks cannot establish a field error rate.</p>
     <details className="method-repeats">
       <summary>Recheck the recordings without installing the Lab</summary>
       <p>Each download pairs synthetic studies with server counters. The two records share
@@ -146,7 +153,7 @@ function ControlledChecks() {
         </a>)}
         <a href={replay.verifier} rel="noreferrer">Inspect the Python verifier</a>
       </nav>
-      <p>Save the verifier beside all four downloads. From that directory run{" "}
+      <p>Save the verifier beside all six downloads. From that directory run{" "}
         <code>python3 -I -S verify-receiver-samples.py .</code> It checks the file digests,
         then compares each visit offline. This checks the recorded counts.
         It cannot establish that the collector captured every event.</p>
@@ -170,16 +177,34 @@ function ControlledChecks() {
       <p>Copy the text below into <strong>Check a policy copy</strong>. Select document D2.</p>
       <blockquote>{entry.notice.split("\n\n").map(line => <p key={line}>{line}</p>)}</blockquote>
     </details>)}
-    <p><a download href={new URL(policy.counterUrl).pathname}>Download both notice texts, study digests and
+    <p><a download href={new URL(policy.counterUrl).pathname}>Download both notice texts, all three study digests and
       server counts (JSON)</a>. The server counted requests. The remaining cookie lifetime comes from the browser.</p>
     <details className="method-repeats">
-      <summary>Check all 22 visits independently</summary>
+      <summary>Compare with the earlier version 10 examples</summary>
+      <p>These use the same two texts. Opening the older files applies the current reader to those visits.</p>
+      <nav className="method-links" aria-label="Earlier policy examples">
+        {earlier.examples.map(e => <a key={e.id} download href={new URL(e.url).pathname}>Version 10 · {e.id}</a>)}
+        <a download href={new URL(earlier.counterUrl).pathname}>Version 10 counts and texts</a>
+      </nav>
+      <p><code>python3 -I -S verify-receiver-samples.py --policy {earlier.sha256} .</code></p>
+    </details>
+    <h3>What can the Lab say about an unfamiliar request?</h3>
+    <p>On {parameters.visits} separate visits, an invented site sent five requests each time. One included
+      a web address, one used a field name suggesting an identifier and one used a title field in a path.
+      Another had an unreadable body. The fifth received an error. The test server sent{" "}
+      {parameters.sent204} successful responses and {parameters.sent503} errors. The Lab found a specific
+      clue in 27 successful requests and marked the other nine bodies partial. It counted none of the
+      error responses as a success.</p>
+    <p><a download href={new URL(parameters.url).pathname}>Download the request study (JSON)</a> and
+      open it in Investigate. These are clues about the structure of a request. They cannot establish
+      identity, purpose or what the recipient kept.</p>
+    <details className="method-repeats">
+      <summary>Check the 22 policy visits and nine request visits independently</summary>
       <p>The server counts match on the ten visits shared by both studies. The first notice prompted
         two extra visits. That report compares three default visits with three Do Not Track visits.</p>
-      <p>Save the two studies, the counts and the{" "}
-        <a href={`https://github.com/iAnonymous3000/site-behavior-lab/blob/${policy.sourceRevision}/scripts/verify-receiver-samples.py`}
-          rel="noreferrer">Python verifier at the recording revision</a> in the same directory. Run</p>
-      <p><code>python3 -I -S verify-receiver-samples.py --policy {policy.sha256} .</code></p>
+      <p>Save both notice studies, the request study, the counts and the{" "}
+        <a href={replay.verifier} rel="noreferrer">Python verifier</a> in the same directory. Run</p>
+      <p><code>python3 -I -S verify-receiver-samples.py --review {policy.sha256} .</code></p>
       <p>This checks the saved rows and text against the published digests. Only the test server can
         confirm what it received. A recorded response cannot establish what a company kept.</p>
     </details>

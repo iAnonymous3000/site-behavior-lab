@@ -17,9 +17,6 @@ export const NINTH_VERSION = "sbl-online/9";
 export const TENTH_VERSION = "sbl-online/10";
 export const ELEVENTH_VERSION = "sbl-online/11";
 export const ONLINE_VERSION = ELEVENTH_VERSION;
-// The public form stays on the last supported version while readers and
-// the container roll out. Switch only after the provider serves both.
-export const WEB_VERSION = TENTH_VERSION;
 export const hasParameterReview = (version?: string) => version === ELEVENTH_VERSION;
 export const hasPassageTests = (version?: string) => version === TENTH_VERSION || hasParameterReview(version);
 export const hasNoticeScope = (version?: string) => version === NINTH_VERSION || hasPassageTests(version);

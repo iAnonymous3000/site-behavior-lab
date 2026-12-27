@@ -115,8 +115,10 @@ same recording. They are not independent sites.
 
 Download [protocol 7](https://sitebehavior.org/verification/receiver-2026-12-25.json.gz),
 [protocol 8](https://sitebehavior.org/verification/receiver-2026-12-26.json.gz),
-[protocol 9 core](https://sitebehavior.org/verification/receiver-2026-12-26-v9.json.gz)
-and [protocol 9 extensions](https://sitebehavior.org/verification/receiver-2026-12-26-v9-extensions.json.gz)
+[protocol 9 core](https://sitebehavior.org/verification/receiver-2026-12-26-v9.json.gz),
+[protocol 9 extensions](https://sitebehavior.org/verification/receiver-2026-12-26-v9-extensions.json.gz),
+[protocol 11 core](https://sitebehavior.org/verification/receiver-2026-12-27-v11.json.gz)
+and [protocol 11 extensions](https://sitebehavior.org/verification/receiver-2026-12-27-v11-extensions.json.gz)
 or use the files under `public/verification`. All contain controlled
 loopback results. Even when the test data names a real provider, that
 provider received no test visit. No reviewer identity or personal study
@@ -151,6 +153,29 @@ There are no private case files or coordinator records in these downloads.
 Run `python3 -IS scripts/verify-receiver-samples.test.py` to exercise
 the rejection checks. A replay only describes the named recorded build.
 
+The December 27 repeat uses [protocol 11](https://github.com/iAnonymous3000/site-behavior-lab/tree/9e4a10fb15e8822ebe4c62630cd0bf863b6cf01b).
+Read the [core counts](v3-fieldwork/controlled-online-2026-12-27-v11.json)
+and [extension counts](v3-fieldwork/controlled-online-2026-12-27-v11-extensions.json)
+separately. The same 17 scenarios produced 313 visits. The fixture source
+changed. Compare the selected totals and the individual visit records
+before attributing any difference to a version. The 313 visits test a
+fixed set of observations. Most of the counts are matching zeros.
+
+Three additional [review controls](../public/verification/review-controls-v11.json)
+exercise the changed measurements. These 31 visits are outside the 313.
+Check the two notices against the served text and saved counts, and
+the request fields against the five inputs per visit. The receiver sent
+36 responses with HTTP 204 and nine with HTTP 503. Each error response
+must remain unconfirmed in the field table. Absence of a recorded success
+does not establish that the receiver never received the request. All
+nine opaque bodies must remain partial. The [earlier policy examples](../public/verification/policy-examples-v10.json)
+have a separate digest and remain available.
+
+```sh
+python3 -IS scripts/verify-receiver-samples.py --review 67288e1adc8809ed3adfeff7a076ecd2d36f651dbaed3c69d974c96471aa2b2b public/verification
+python3 -IS scripts/verify-receiver-samples.py --policy 507bd75457980b1ea88107f1ab436ae9b7d620849c1ebb9fe78d4fd298f2967e public/verification
+```
+
 The verifier groups selected events directly from the raw visit records.
 The separate [reader test](../lib/v3-validation-results.test.ts) compares
 the Lab’s displayed counts with the same receiver evidence. Shared visit
@@ -178,13 +203,25 @@ do
   node scripts/rehearse-online-investigation.mjs "receiver/$variant.json" "--$variant"
 done
 node scripts/rehearse-investigation-evaluation.mjs rehearsal receiver
+for variant in frame-banner shadow-banner partial-fields directory passages fictional parameters
+do
+  node scripts/rehearse-online-investigation.mjs "receiver/$variant.json" "--$variant"
+done
 ```
 
 The exercise matches eight selected request counts per visit with counters
 from the receiving TLS socket. It also compares header flags on usable
 homepage requests. The extra receiver file contains only fixed counters
-and the hash of the corresponding study. An unexpected mismatch stops
-the exercise.
+and the hash of the corresponding study. The coordinator rehearsal uses
+the 13 core files. The second loop produces four extension studies and
+three review controls. Keep coordinator files private.
+
+For the December 27 version 11 recording, use the [capture commit](https://github.com/iAnonymous3000/site-behavior-lab/tree/9e4a10fb15e8822ebe4c62630cd0bf863b6cf01b)
+in a separate checkout. Compare the fixture file digest with
+`totals.fixtureSha256` in each compressed archive and `fixtureSha256`
+in the review index. The parameter study records status counts when
+the receiver finishes sending each response. New timestamps, request
+positions and timings may differ across runs.
 A common visit ordinal comes from the driver. These checks are not an
 independent audit of the driver or an accuracy estimate for outside sites.
 

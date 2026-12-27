@@ -130,7 +130,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       if (url.href === api + "/api/v3/investigate" && request.method() === "POST") {
         starts++;
         const { turnstileToken, ...intent } = request.postDataJSON();
-        assert.equal(intent.version, "sbl-online/10");
+        assert.equal(intent.version, "sbl-online/11");
         assert.equal(intent.origin, "https://example.org");
         assert.ok(intent.authorized);
         assert.equal(intent.choices, mode === "ready");
@@ -378,6 +378,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       await checkPassage({ page, evidence, open, width, save, button, accessibility });
       await button("Clear all").click();
       await checkScopeHistory({ page, open, width, save, button, accessibility });
+      await checkFieldExample({ page, open, width, save, button, accessibility });
     }
     await open(data);
     await report.waitFor();
@@ -623,8 +624,6 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   await page.setViewportSize(zoom);
 }
 
-// Exercise the whole offline case path using a frozen version 10 example.
-// Report copies can carry decisions, but never the private passage text.
 async function checkMenuText(control) {
   const result = await control.evaluate(select => {
     const style = getComputedStyle(select);
@@ -637,11 +636,13 @@ async function checkMenuText(control) {
   assert.deepEqual(result, [], "Choice labels must fit inside the closed menu");
 }
 
+// Exercise the published direct notice offline. Report copies carry
+// decisions while selected private text stays in the case.
 export async function checkScopeHistory({ page, open, save, width, button, accessibility }) {
   const size = page.viewportSize();
   const source = name => readFile(new URL("../public/verification/" + name, import.meta.url));
-  const raw = await source("policy-direct-v10.json");
-  const { notice } = JSON.parse(await source("policy-examples-v10.json")).examples[0];
+  const raw = await source("policy-direct-v11.json");
+  const { notice } = JSON.parse(await source("review-controls-v11.json")).examples[0];
   const title = page.locator('[id="passage-D2.2"]');
   const status = title.getByRole("status");
   const record = title.getByText("Review or challenge this comparison", { exact: true });
@@ -745,7 +746,7 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   // A new, distinct intent makes this a second unsigned local fixture.
   await record.press("Enter");
   await title.getByRole("button", { name: "Confirm scope for this passage" }).click();
-  const later = JSON.parse(await source("policy-qualified-v10.json"));
+  const later = JSON.parse(await source("policy-qualified-v11.json"));
   later.evidence.intent.requestId = "2".repeat(32);
   later.sha256 = createHash("sha256").update(canonicalJsonV3(later.evidence)).digest("hex");
   await open(Buffer.from(JSON.stringify(later)), "Add a later study");
@@ -772,4 +773,41 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   await page.getByText("Saved file matches the current case.").waitFor();
   await button("Clear all").click();
   await page.setViewportSize(size);
+}
+
+// Reproduce the displayed example from the archived protocol 11 study.
+// The receiver knows the control returned 503. A reader sees only the
+// absence of a confirmed 2xx for this request.
+export async function checkFieldExample({ page, open, width, save, button, accessibility }) {
+  const raw = await readFile(new URL("../public/verification/parameter-shapes-v11.json", import.meta.url));
+  await open(raw);
+  const question = page.getByText("What did the request fields show, regardless of vendor?", { exact: true });
+  const answer = question.locator("..");
+  await question.press("Enter");
+  assert.match(await answer.innerText(), /45 requests.*36 matched.*27 of those with a 2xx/);
+  assert.match(await answer.innerText(), /9 partial reads/);
+  await answer.getByText(/Evidence references/).press("Enter");
+  const example = answer.getByRole("button", { name: "Open P1.1 · example", exact: true });
+  await example.press("Enter");
+  const fields = page.getByText("Request fields across vendors · 5 retained", { exact: true }).locator("..");
+  const hit = fields.locator("p").filter({ hasText: "Referenced by this finding" });
+  await hit.waitFor();
+  assert.match(await hit.innerText(), /example\.net.*HTTP 204.*matches the test page address/);
+  assert.match(await hit.innerText(), /\/profiles\/0\/visits\/0\/detail\/review\/parameters\/rows\/\d+/);
+  assert.match(await fields.innerText(), /no confirmed 2xx.*page-view token/);
+  assert.match(await fields.innerText(), /partial read/);
+  const initial = page.viewportSize();
+  for (const size of [320, 1280]) {
+    await page.setViewportSize({ width: size, height: 800 });
+    await width();
+    await accessibility(page, "request fields at " + size + "px");
+  }
+  await page.setViewportSize(initial);
+  await button("Back to finding").press("Enter");
+  assert.equal(await example.evaluate(el => el === document.activeElement), true);
+  const report = (await save("Save report")).toString();
+  assert.match(report, /9 partial reads/);
+  assert.match(report, /no confirmed 2xx/);
+  assert.doesNotMatch(report, /fixture-secret|\/not-ok|\/local-metric/);
+  await button("Clear all").click();
 }

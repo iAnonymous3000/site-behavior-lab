@@ -17,10 +17,13 @@ type Props = { report: Analysis; show: (r: Reference, trigger: HTMLButtonElement
 function Sources({ paths, report, show }: Props & { paths: string[] }) {
   const visits = report.all.filter(({ visit, path }) => visit &&
     paths.some(p => p === path || p.startsWith(path + "/")));
+  const indices = new Set(paths);
+  const parameters = (sample: Sample) => sample.path + "/detail/review/parameters";
   function rows(sample: Sample) {
-    const indices = new Set(paths);
     return {
       sample, matches: sample.visit!.observed.requests.filter((_, i) => indices.has(sample.path + "/observed/requests/" + i)),
+      parameters: indices.has(parameters(sample)) ? sample.visit!.detail?.review?.parameters?.rows.filter((_, i) =>
+        indices.has(parameters(sample) + "/rows/" + i)) : undefined,
       flows: sample.visit!.detail?.review?.flows.filter((_, i) => indices.has(sample.path + "/detail/review/flows/" + i)),
       initiators: sample.visit!.detail?.initiators.filter((_, i) => indices.has(sample.path + "/detail/initiators/" + i))
     };
@@ -28,7 +31,9 @@ function Sources({ paths, report, show }: Props & { paths: string[] }) {
   return <details className={c.citations}>
     <summary>Evidence references · {paths.length}</summary>
     {!!visits.length && <div className={c.refs}>{visits.map(sample =>
-      <button key={sample.id} type="button" onClick={e => show(rows(sample), e.currentTarget)}>Open {sample.id}</button>)}</div>}
+      <button key={sample.id} type="button" onClick={e => show(rows(sample), e.currentTarget)}>Open {sample.id}{
+        paths[0]?.startsWith(parameters(sample) + "/rows/") && " · example"
+      }</button>)}</div>}
     <p>Paths in the original evidence JSON</p>
     {paths.map(p => <code key={p}>{p}</code>)}
   </details>;
