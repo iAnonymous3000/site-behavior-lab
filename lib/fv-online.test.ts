@@ -144,7 +144,8 @@ function precommitted(choose: typeof visitorFinding, project: typeof portable) {
       const matrix = comparison(copy, all);
       const pick = choose(copy, all, matrix);
       const why = () => ({ related, notice, mask });
-      holds(denominators, !!pick?.answer.includes("Enable Global Privacy Control") === (mask === 0), why);
+      holds(denominators, !!pick?.sections.find(s => s.mode === "gpc")?.contrast === (mask === 0) &&
+        !/Enable Global Privacy Control|use the refusal control/i.test(pick?.answer ?? ""), why);
       for (const row of matrix.filter(m => m.mode === "gpc")) {
         holds(denominators, row.metrics.collection.planned ===
           (row.document === "entry" && notice === gpc ? 3 : 2), why);
@@ -261,7 +262,9 @@ function advice(choose: typeof visitorFinding) {
         }
         const all = samples(f).filter(s => !s.diagnostic);
         const pick = choose(f, all, comparison(f, all));
-        holds(veto, !!pick?.answer.includes("use the refusal control") === !changed,
+        holds(veto, pick?.sections.find(s => s.mode === "analytics-off")?.permission === changed &&
+          pick.sections.find(s => s.mode === "analytics-off")?.contrast === !changed &&
+          !/use the refusal control/i.test(pick.answer),
           () => ({ key, moment, round, changed, answer: pick?.answer }));
         count++;
       }

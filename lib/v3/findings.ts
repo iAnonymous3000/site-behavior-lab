@@ -17,7 +17,7 @@ import {
   REQUIRED_PROBES, completedPhaseV3, formatProbeNameV3, formatProbeReasonV3,
   visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3
 } from "./schema";
-import { investigationQuestions } from "./investigation-questions";
+import { investigationQuestions, outsideResponse } from "./investigation-questions";
 import { typingEvidenceV3 } from "./typing-evidence";
 
 // Use the same finding on screen and in both print formats. Lead with a failure or
@@ -64,6 +64,28 @@ export const SINGLE_PAIR_LIMIT = "Normal variation was not measured. One visit p
 export const BEACON_LIMIT = "A request pattern cannot establish who processed, stored or forwarded the data.";
 function measure(value: number, usable: boolean, complete: boolean) {
   return usable && (value > 0 || complete) ? value : null;
+}
+
+/** A response can have no decoded beacon at its final host. Even a host
+ * match is only a lead. Never infer that two rows represent the same event. */
+function hostCoverage(arm: ScanArmV3, path: string, analysis: ReturnType<typeof analyticsEvidenceV3>) {
+  if (armCountDisplayV3(arm, "network").label) return null;
+  const hosts = new Map<string, number>();
+  arm.network.forEach((r, index) => {
+    if (outsideResponse(r) && !hosts.has(r.domain)) hosts.set(r.domain, index);
+  });
+  if (!hosts.size) return null;
+  const missing = armCountDisplayV3(arm, "beacons").label || analysis.unsupported;
+  const known = new Set(analysis.groups.map(g => arm.beacons[g.index].endpointHost));
+  const unmatched = missing ? null : [...hosts].filter(([name]) => !known.has(name));
+  const examples = (unmatched ?? [...hosts]).slice(0, 5).map(([, index]) => ({
+    index, path: path + "/network/" + index
+  }));
+  const summary = "Of " + hosts.size + " outside " + (hosts.size === 1 ? "host" : "hosts") +
+    " with a recorded 2xx response, " + (unmatched ? unmatched.length +
+      " had no beacon summary at that host." : "the number with matching beacon evidence is unknown.") +
+    " A host match alone cannot identify a request.";
+  return { responding: hosts.size, withoutSummary: unmatched?.length ?? null, examples, summary };
 }
 
 function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
@@ -129,7 +151,7 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
     trackingComplete: eligible && !lists.label && !lists.partial,
     cookies: measure(arm.cookies.length, !cookie.label, eligible && !cookie.partial),
     cookiesComplete: eligible && !cookie.label && !cookie.partial,
-    analytics,
+    analytics, hostCoverage: hostCoverage(arm, path, analytics),
     clicked: arm.consent.interaction.clicked === true ? true : countProbeStatusV3(arm.probes.consent) === "complete" &&
       completedPhaseV3(arm, "consent-choice") ? false : null,
     typed: typed.exercised, inputMatches: typed.observed || (typed.covered && eligible ? 0 : null), inputComplete: typed.covered && eligible,
@@ -200,7 +222,7 @@ export function findingsV3(report: ScanReportV3) {
   });
   return {
     schema: "sbl-visit-findings/1" as const, visits, comparisons,
-    interpretationVersion: 4, review: relatedReview(report), notices: readerNoticesV3(report, true),
+    interpretationVersion: 5, review: relatedReview(report), notices: readerNoticesV3(report, true),
     limits: [PARTY_SCOPE, TRACKING_SCOPE, BEACON_LIMIT,
       "Counts describe recorded observations. Null means withheld. A partial positive is a lower bound.",
       "A recorded request does not confirm delivery. Network snapshots exclude later activity and the policy visit.",
@@ -210,7 +232,8 @@ export function findingsV3(report: ScanReportV3) {
   };
 }
 
-export function visitSentence(v: VisitFinding) {
+// Keep the short historical catalog caption focused on the two published counts.
+export function visitCountsSentence(v: VisitFinding) {
   const n = v.analytics.sameSiteRequests;
   const scope = v.analytics.complete ? "" : "At least ";
   const count = n === null ? "Same-site count unknown." :
@@ -221,6 +244,10 @@ export function visitSentence(v: VisitFinding) {
   const response = n && !v.analytics.complete && v.analytics.groups.some(g => g.sameSite && g.responseExample)
     ? " A matching request received a 2xx response." : "";
   return count + response + " " + tracking;
+}
+
+export function visitSentence(v: VisitFinding) {
+  return visitCountsSentence(v) + (v.hostCoverage ? " " + v.hostCoverage.summary : "");
 }
 
 /** Only authored text and numeric evidence pointers enter Markdown. */
@@ -242,6 +269,10 @@ export function findingsMarkdown(report: ScanReportV3, options: {
       "## Visit " + v.visit + " · Questions to check", "",
       ...(v.visit === 1 && options.includeBaselineLead === false ? [] : [v.lead.title + " · See `" + v.lead.path + "`.", ""]),
       "Visit " + v.visit + timingDescription(arms[v.visit - 1], v.visit > 1 ? arms[0] : undefined), "",
+      ...(v.hostCoverage?.examples.length ? [
+        (v.hostCoverage.withoutSummary === null ? "Outside response examples" : "Outside responses at hosts without a beacon summary") +
+          " · " + v.hostCoverage.examples.map(e => "`" + e.path + "`").join(", "), ""
+      ] : []),
       ...(v.requestBreakdown?.largest.length ? [
         "Top final domains by recorded third-party request count. Each pointer identifies one example row.", "",
         ...v.requestBreakdown.largest.map(g => "- " + g.rows + " of " + v.requestBreakdown!.recorded +

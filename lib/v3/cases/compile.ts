@@ -8,7 +8,7 @@ import { parseStrictJson } from "../../strict-json";
 import { catalogDestinations, examples } from "./examples";
 import { readPublishedStudy, readPublishedManifest } from "../agent-reports";
 import { resolveBeaconCoverageV3 } from "../count-format";
-import { visitSentence, type findingsV3 } from "../findings";
+import { visitCountsSentence, type findingsV3 } from "../findings";
 import { cases } from "./questions";
 import type { Earlier } from "./library";
 import { qualifyRecordedVisitV3 } from "../page-subject";
@@ -100,7 +100,7 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
       id: entry.reportId, domain: entry.canonicalDomain, measured: entry.scannedAt,
       scanner: study.entry.scannerVersion, sha256: entry.sha256!, revision: commit, events,
       analyticsNote, destinations: catalogDestinations(arm, engineVersions.entityCatalogDigest),
-      summary: visitSentence(first), networkTotalsComplete: first.networkComplete, ...baselineCoverage(study.report),
+      summary: visitCountsSentence(first), networkTotalsComplete: first.networkComplete, ...baselineCoverage(study.report),
       questions: first.questions.map(q => ({ ...q, examples: examples(study.report, q) })), earlier,
       comparisons: comparisons.map(item => {
         const v = visits[item.visit - 1];

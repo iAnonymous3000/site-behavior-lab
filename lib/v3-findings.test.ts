@@ -191,7 +191,7 @@ test("the archived Mozilla comparison separates same-site beacons from third-par
   assert.equal(sha(input),"4f84c033931a6e558386f1e1f1a851f5c8d91686473e319bb36baf3b04e0c3f9");
   const report = example();
   const result = findingsV3(report);
-  assert.equal(result.interpretationVersion, 4);
+  assert.equal(result.interpretationVersion, 5);
   assert.ok(agentMethodologyV3().interpretation.version.includes("interpretationVersion " + result.interpretationVersion));
   assert.ok(result.comparisons.every(c => c.analyticsGap === null));
   assert.deepEqual(result.visits.map(v=>v.analytics.sameSiteRequests),[8,8,0]);
@@ -342,4 +342,26 @@ test("answers project a closed vocabulary and point into the exact published evi
       if(c.delta)assert.equal(c.delta.requests,arms[c.visit-1].summary.totalRequests-arms[0].summary.totalRequests);
     }
   }
+});
+
+test("outside hosts without a beacon summary remain inspectable without a guessed request join", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const third = arm.network[1];
+  const row = { ...third, domain: "outside.test", registrableDomain: "outside.test", status: 200,
+    url: "https://outside.test/", thirdParty: true, method: "POST" };
+  arm.network.push(row, { ...row, id: 2000 }, { ...row, domain: "failed.test", status: 503 },
+    { ...row, domain: "worker.test", fromServiceWorker: true },
+    { ...row, domain: "preflight.test", method: "OPTIONS" });
+  const coverage = () => findingsV3(report).visits[0].hostCoverage!;
+  const c = coverage();
+  assert.ok(c.withoutSummary && c.withoutSummary <= c.responding);
+  assert.equal(c.examples.filter(e => arm.network[e.index].domain === row.domain).length, 1);
+  assert.ok(c.examples.every(e => !/worker|preflight|failed/.test(arm.network[e.index].domain)));
+  assert.ok(c.examples.every(e => e.path === "/leadArm/network/" + e.index));
+  assert.doesNotMatch(JSON.stringify(c), /outside\.test/);
+  arm.probes.beacons = { status: "unavailable" };
+  assert.equal(coverage().withoutSummary, null);
+  arm.probes.network = { status: "unavailable" };
+  assert.equal(coverage(), null);
 });

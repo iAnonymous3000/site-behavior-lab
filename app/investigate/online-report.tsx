@@ -43,6 +43,7 @@ function Pointers({ items, show }: { items: Reference[]; show: Show }) {
     if (!r.sample.visit) continue;
     const previous = choices.get(r.sample.id);
     choices.set(r.sample.id, previous ? { sample: r.sample, matches: [...new Set([...previous.matches, ...r.matches])],
+      recipients: [...new Set([...(previous.recipients ?? []), ...(r.recipients ?? [])])],
       flows: [...new Set([...(previous.flows ?? []), ...(r.flows ?? [])])],
       initiators: [...(previous.initiators ?? []), ...(r.initiators ?? [])] } : r);
   }
@@ -318,14 +319,18 @@ function Detail({ record }: { record: Reference }) {
         <p>{describeFlow(sample, item)}</p><code>{sample.path}/detail/review/flows/{index}</code>
       </div>)}
     </details>}
-    <details><summary>Domains, decoded formats and link parameters</summary>
+    <details key={sample.id + "-domains-" + (record.recipients?.length ?? 0)} open={record.recipients?.length ? true : undefined}>
+      <summary>Domains, decoded formats and link parameters</summary>
       <p>Links with attribution fields · {v.attributionLinks ?? "unknown"} · Third-party links among them · {v.externalAttributionLinks ?? "unknown"}</p>
       {v.incompleteNetwork && <p>Some network activity could not be assessed.</p>}
       {v.beacons.map(b => <p key={b.position}>#{b.position} · {b.format}{b.categories.length > 0 && " · Field categories · " + b.categories.join(", ")}
         {!b.complete && " · Incomplete decoding"}</p>)}
-      {v.recipients.map(r => <p key={r.site}><bdi>{r.site}</bdi> · {plural(r.responses, "successful response")} out of {plural(r.attempts, "attempt")}
+      {v.recipients.map((r, index) => <p key={r.site}>
+        {record.recipients?.includes(r) && <strong>Referenced by this finding · </strong>}
+        <bdi>{r.site}</bdi> · {plural(r.responses, "2xx response")} out of {plural(r.attempts, "attempt")}
         {r.queryEchoes > 0 && " · Query marker matches " + r.queryEchoes}
-        {r.fragmentEchoes > 0 && " · Fragment marker matches " + r.fragmentEchoes}</p>)}
+        {r.fragmentEchoes > 0 && " · Fragment marker matches " + r.fragmentEchoes}
+        <br /><code>{sample.path}/recipients/{index}</code></p>)}
     </details>
     <WindowDetails visit={o} inventory={requestInventory(v)} path={sample.path + "/observed"}
       matches={matches.map(r => sample.path + "/observed/requests/" + o.requests.indexOf(r))} />
@@ -453,8 +458,16 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
     <Answers key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
     {report.visitor && <section>
       <h3 tabIndex={-1}>{report.visitor.question}</h3>
-      <p>{report.visitor.answer}</p><p className={s.muted}>{report.visitor.limit}</p>
-      <Pointers items={report.visitor.refs} show={show} />
+      <p>{report.visitor.intro}</p><p className={s.muted}>{report.visitor.limit}</p>
+      {report.visitor.sections.map(section => <div className={c.finding} key={section.mode}>
+        <p>{section.answer}</p><Pointers items={section.refs} show={show} />
+      </div>)}
+      <details><summary>Inspect each page, time window and outside response</summary>
+        {report.visitor.windows.map((row, i) => <div className={c.finding} key={i}>
+          <h4>{row.question}</h4><p>{row.answer}</p><Pointers items={row.refs} show={show} />
+        </div>)}
+      </details>
+      <p>{report.visitor.next}</p><p className={s.muted}>Interpretation · {report.visitor.reader}</p>
     </section>}
     <Documents report={report} bundle={bundle} show={show} />
     <Sequence report={report} show={show} />

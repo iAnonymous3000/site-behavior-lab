@@ -41,11 +41,14 @@ Seeing the cookie in storage alone cannot answer that question.
   possible placements put both under one setting. The real study has
   ordered trials and many checks. This illustration supplies no probability
   for a specific site and two rounds cannot establish a normal range.
-- **A tested sequence for visitors.** Look for a repeated default pattern
-  and a condition with no recognized measurement, account-flow or Stripe
-  signal requests on either sampled content page. The report separates
-  activity during a settings change and identifies single-profile results.
-  Other requests, stored identifiers and unobserved processing can remain.
+- **What changed in these visits?** Reader `sbl-reader/2` shows each
+  condition, page and time window. A request is grouped by its start.
+  A response can arrive later or come from cache. Inspect the choice,
+  confirmation and saved state separately from traffic. Whole-visit domain
+  counts cannot identify a specific field or when it was sent. The report
+  labels single profiles and shows extra diagnostics separately. Repeated
+  differences describe this run and cannot recommend a protective setting.
+  Prior evidence, signatures and saved counts-only briefs remain unchanged.
 - **Limits beside the evidence.** A blocked page, incomplete capture,
   ambiguous choice or unreadable signal can prevent a comparison. The
   timeline retains available evidence even when a visit cannot contribute.

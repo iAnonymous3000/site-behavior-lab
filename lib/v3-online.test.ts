@@ -1014,7 +1014,7 @@ test("the browser can attribute a direct caller without copying script or target
   assert.throws(() => seal(file));
 });
 
-test("confirmation, later tag changes and quiet recommendations are specific to the verified trial", () => {
+test("confirmation, later tag changes and descriptive contrasts are specific to the verified trial", () => {
   const file = asCurrent(declineCase());
   const pair = file.profiles.filter(t => t.variant === "analytics-off").map(t => t.visits[0]);
   for (const v of pair) {
@@ -1031,14 +1031,14 @@ test("confirmation, later tag changes and quiet recommendations are specific to 
   pair[0].observed.before!.mode.ads = null;
   assert.doesNotMatch(get().summary!, /at confirmation · ad storage/);
   for (const p of file.profiles.filter(t => t.variant === "default")) pixel(p.visits[0], "example.net");
-  assert.match(analyze(seal(file)).visitor!.answer, /Enable Global Privacy Control/);
+  assert.ok(analyze(seal(file)).visitor!.sections.find(s => s.mode === "gpc")!.contrast);
   for (const p of file.profiles.filter(t => t.variant === "gpc")) pixel(p.visits[0], "example.net");
-  assert.match(analyze(seal(file)).visitor!.answer, /use the refusal control/);
+  assert.match(analyze(seal(file)).visitor!.answer, /Reject all.*advertising permission changed/);
   for (const p of file.profiles.filter(t => t.variant === "gpc-analytics-off")) {
     p.visits[0].observed.before!.mode.ads = false;
     p.visits[0].detail!.confirmedMode!.ads = true;
   }
-  assert.match(analyze(seal(file)).visitor!.answer, /do not support a recommendation/);
+  assert.match(analyze(seal(file)).visitor!.answer, /GPC then reject all.*advertising permission changed/);
   file.stop = "interrupted";
   assert.throws(() => seal(file)); // A prefix has no final location check.
   delete file.location;
@@ -2189,11 +2189,11 @@ test("a homepage-only third pair is counted once and does not invent a third rel
     }
   }
   const report = analyze(seal(f));
-  assert.match(report.visitor!.answer, /Enable Global Privacy Control/);
+  assert.ok(report.visitor!.sections.find(s => s.mode === "gpc")!.contrast);
   assert.match(report.notes.find(n => n.key === "payload")!.answer, /both pages · 2\/2\./);
   const related = f.profiles.find(p => p.variant === "gpc")!.visits.find(v => v.document === "related")!;
   related.observed.gaps.push("signal");
-  assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+  assert.equal(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast, false);
 });
 
 test("a profile gap propagates to an entry but an incomplete capture cannot negate a positive", () => {
@@ -2430,7 +2430,7 @@ test("measurement routes count once per visit, preserve request citations and ca
   }
   const bundle = seal(file);
   const report = analyze(bundle);
-  assert.match(report.visitor!.answer, /do not support a recommendation/);
+  assert.match(report.visitor!.answer, /GPC · Matching responses on the homepage 2\/2/);
   assert.equal(report.patterns.length, 3);
   assert.doesNotMatch(report.visitor!.answer, /refusal|telemetry/);
   const copy = portable([{ bundle }], "cited").studies[0];
@@ -2448,7 +2448,7 @@ test("measurement routes count once per visit, preserve request citations and ca
   assert.equal(signals.unreadable, 3);
   const regular = file.profiles.filter(p => p.variant === "gpc");
   regular.forEach(p => { p.visits[0].detail!.review!.flows = []; });
-  assert.match(analyze(seal(file)).visitor!.answer, /Enable Global Privacy Control/);
+  assert.ok(analyze(seal(file)).visitor!.sections.find(s => s.mode === "gpc")!.contrast);
   const n = file.profiles.length;
   regular[0].visits[0].detail!.review!.limited = true;
   assert.equal(schedule(file).length, n + 2);
@@ -2641,7 +2641,7 @@ test("before-choice activity, changes between action and confirmation and later 
   const late = pixel(first, "example.com");
   late.started = 6300;
   late.responded = 6400;
-  assert.match(visitor(), /at or after the choice/);
+  assert.match(visitor(), /between the choice and confirmation 1\/2/);
 });
 
 test("a script-only baseline distinguishes events, incomplete routes and the second sampled page", () => {
@@ -2749,7 +2749,7 @@ test("signal failures stay in document coverage and long cookie lifetimes use in
   assert.match(notes.find(n => n.key === "lifetimes")!.answer, /31 seconds to 1 day/);
 });
 
-test("a positive diagnostic signal visit qualifies visitor advice without changing primary totals", () => {
+test("a positive diagnostic signal visit qualifies the summary without changing primary totals", () => {
   const f = policyFile("We retain analytics data for 12 months.");
   const base = f.profiles.filter(p => p.variant === "default");
   for (const p of base) {
@@ -2768,8 +2768,10 @@ test("a positive diagnostic signal visit qualifies visitor advice without changi
   }
   const report = analyze(openBundle(JSON.stringify(seal(f))));
   assert.equal(report.matrix.find(m => m.mode === "gpc")!.metrics.collection.yes, 0);
-  assert.match(report.visitor!.answer, /separate extra.*did record a matching response/);
+  assert.match(report.visitor!.answer, /Separate extra GPC diagnostic · on the page 1\/1/);
   assert.ok(report.visitor!.refs.some(r => !!r.sample.diagnostic));
+  assert.match(report.headline.answer, /Separate follow-up.*GPC 1\/1/);
+  assert.ok(report.headline.refs.some(r => !!r.sample.diagnostic && r.matches.some(m => m.status === 204)));
 });
 
 function traceFixture() {
@@ -3105,7 +3107,7 @@ test("unread fields preserve a measured visitor comparison but lost routes or ne
   }
   const read = () => analyze(openBundle(JSON.stringify(seal(f))));
   const result = read();
-  assert.match(result.visitor!.answer, /Enable Global Privacy Control/);
+  assert.ok(result.visitor!.sections.find(s => s.mode === "gpc")!.contrast);
   assert.match(result.visitor!.limit, /unreadable/i);
   assert.equal(result.study.checks.find(c => c.title === "Default")?.status, "incomplete");
   const baseline = f.profiles.find(p => p.variant === "default")!.visits[0];
@@ -3114,18 +3116,18 @@ test("unread fields preserve a measured visitor comparison but lost routes or ne
     const review = visit.detail!.review!;
     review.incompleteFields = true;
     review.incompleteRoutes = false;
-    assert.match(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    assert.ok(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast);
     delete review.incompleteRoutes;
-    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    assert.equal(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast, false);
     review.incompleteFields = false;
     review.incompleteRoutes = true;
-    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    assert.equal(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast, false);
     delete review.incompleteRoutes;
     review.limited = true;
-    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    assert.equal(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast, false);
     review.limited = false;
     visit.incompleteNetwork = true;
-    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    assert.equal(analyze(seal(f)).visitor!.sections.find(s => s.mode === "gpc")!.contrast, false);
     visit.incompleteNetwork = false;
   }
 });
@@ -3174,4 +3176,53 @@ test("a brief names four responding destinations and counts the rest", () => {
   const bundle = seal(file);
   const report = analyze(bundle);
   assert.match(markdown(bundle, report), /Outside sites included .* and 2 more\./);
+});
+
+test("a confirmed response on the open page and quiet returns stay separate in every cited view", () => {
+  const file = asCurrent(declineCase());
+  for (const p of file.profiles) {
+    if (["default", "gpc", "gpc-analytics-off"].includes(p.variant)) pixel(p.visits.at(-1)!, "example.net");
+    if (p.variant !== "analytics-off") continue;
+    const settings = p.visits[0];
+    const r = settings.observed.requests[1];
+    r.started = 6750;
+    r.responded = settings.recipients[0].firstResponse = 6850;
+    settings.recipients[0].afterDecision = 1;
+  }
+  const bundle = openBundle(JSON.stringify(seal(file)));
+  const report = analyze(bundle);
+  assert.match(report.headline.answer, /After confirmation.*2\/2.*reopening.*0\/2/);
+  for (const text of [report.visitor!.answer, markdown(bundle, report), portableMarkdown(portable([{ bundle }], "cited"))]) {
+    assert.match(text, /after confirmation on the open page 2\/2.*on reopening 0\/2/i);
+    assert.doesNotMatch(text, /use the refusal control|enable global privacy control|use the telemetry opt-out/i);
+  }
+  const q = studyView(bundle, "cited").questions.find(line => line.question === report.visitor!.question)!;
+  for (const [i, p] of file.profiles.entries()) {
+    if (p.variant !== "analytics-off") continue;
+    assert.ok(q.pointers.includes("/evidence/profiles/" + i + "/visits/0/observed/requests/1"));
+    assert.ok(q.pointers.includes("/evidence/profiles/" + i + "/visits/1"));
+  }
+});
+
+test("outside domains retain a citation on every page under GPC without leaking through reduced views", () => {
+  const f = policyFile("We retain analytics data for 12 months.", "/info");
+  for (const p of f.profiles) for (const v of p.visits) {
+    if (p.variant === "default") pixel(v, "example.net");
+    if (p.variant !== "gpc") continue;
+    for (const site of ["one.example.net", "two.example.com"]) {
+      v.observed.requestsSeen++;
+      v.recipients.push({ site, responses: 1, attempts: 1, firstResponse: 700, scripts: 0, posts: 0,
+        afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+    }
+  }
+  const bundle = openBundle(JSON.stringify(seal(f)));
+  const visitor = analyze(bundle).visitor!;
+  assert.match(visitor.answer, /GPC.*one\.example\.net.*two\.example\.com/);
+  const cited = studyView(bundle, "cited");
+  const pointers = new Set(cited.questions.flatMap(q => q.pointers));
+  for (const v of cited.visits.filter(v => v.condition === "gpc")) for (const i of [0, 1]) {
+    assert.ok(pointers.has(v.pointer + "/recipients/" + i));
+  }
+  const reduced = portable([{ bundle }], "reduced");
+  assert.doesNotMatch(JSON.stringify(reduced) + portableMarkdown(reduced), /example\.(?:net|com|org)|\/info/);
 });

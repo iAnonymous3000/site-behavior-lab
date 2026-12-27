@@ -31,6 +31,13 @@ the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
 Resubmitting after an interrupted response starts a new scan.
 
+Visit interpretation 5 counts the distinct final third-party hosts with
+a recorded 2xx response and shows which lack a beacon summary at the same
+host. A cached response can count. A match cannot decode a particular
+request. Missing summaries can reflect unsupported formats or incomplete
+capture. Examples point to the original rows without exporting addresses.
+The short historical catalog captions retain their two original counts.
+
 ### Reading a v3.38 visit
 
 Match the scanner version, visit plan and coverage before comparing counts.

@@ -7,6 +7,12 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Online reader `sbl-reader/2` separates the time of a choice, its
+  confirmation, the open page, reopening and later pages. It shows
+  counterexamples and outside responses without ranking privacy settings.
+- Visit interpretation 5 and PDF renderer v34 expose responding hosts
+  without beacon summaries, with separate limits for host-level matches.
+
 - A refusal read on return is now reported separately from the number
   of eligible comparisons. Earlier studies reopen with their recorded
   visits and missing slots. Quotes without verifiable scope remain

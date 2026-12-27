@@ -2,7 +2,7 @@ import { publicService, publicServiceFindings } from "./public-service";
 import { plural } from "../../text-format";
 import { signalCoverage } from "./signal-coverage";
 import { networkSummary, pageConflict } from "./location";
-import { readbackMatches } from "./consent";
+import { refusalReadings } from "./visit-windows";
 import { channelCounts, channels, timeline } from "./activity";
 import { isThirdParty, partyKey } from "../../domain-utils";
 import { domainSource } from "../domain-sources";
@@ -12,7 +12,7 @@ import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
 import { embeddedRefusal, partialBeaconFields, type Case, type Visit } from "./record";
-import { chooseControls, usable } from "./schedule";
+import { chooseControls } from "./schedule";
 import { ONLINE_VERSION } from "./protocol";
 import { disclosures } from "./disclosures";
 import { adScripts, analyticsScripts, flowFindings, flowMetric } from "./flow-findings";
@@ -36,39 +36,6 @@ function inTrials(m: Metric, noun = "trials") {
   return unknown
     ? `${m.yes} of ${m.tested} conclusive ${label} (${unknown} inconclusive)`
     : ratio(m) + " " + label;
-}
-
-// A request decoding gap can disqualify the pair without erasing the
-// preference snapshots. Never feed these direct observations into a test
-// for traffic suppression. Keep incomplete or conflicting states unknown.
-function refusalReadings(fresh: Sample[], returns: Sample[]) {
-  const readable = (v: Visit) => usable(v) && !v.observed.gaps.some(g =>
-    g === "control" || g === "confirmation" || g === "redirect");
-  const negative = (v: Visit) => v.readback === v.afterChoice &&
-    readbackMatches("analytics-off", v.observed.after, v.afterChoice);
-  const confirmed = (v: Visit) => v.observed.confirmed !== null && negative(v);
-  const saved = (v: Visit) => v.beforeChoice === v.afterChoice &&
-    readbackMatches("analytics-off", v.observed.before, v.beforeChoice) && negative(v);
-  const confirmations = fresh.filter(s => s.visit && readable(s.visit) && confirmed(s.visit));
-  const observed = returns.filter(s => s.visit && readable(s.visit) && saved(s.visit) &&
-    confirmations.some(a => a.profile === s.profile && a.visit!.afterChoice === s.visit!.beforeChoice));
-  const reversed = returns.filter(s => {
-    const v = s.visit;
-    const decision = confirmations.find(a => a.profile === s.profile)?.visit;
-    return v && readable(v) && decision?.afterChoice && v.observed.gaps.includes("persistence") &&
-      (v.observed.before?.analytics === true && decision.afterChoice === v.beforeChoice ||
-       v.observed.after?.analytics === true && decision.afterChoice === v.afterChoice);
-  });
-  const eligible = count(returns, saved);
-  const direct = observed.length
-    ? "Refusal observed on " + observed.length + " of " + returns.length + " planned returns"
-    : "No saved refusal verified";
-  const comparison = !eligible.tested ? "Comparison inconclusive · 0 eligible of " + returns.length + " planned returns"
-    : eligible.tested + " of " + returns.length + " returns eligible" +
-      (eligible.tested < returns.length ? " · " + (returns.length - eligible.tested) + " inconclusive" : "");
-  const summary = (confirmations.length ? "Refusal confirmed in " + confirmations.length + " of " + fresh.length + " planned trials"
-    : "No refusal confirmed") + ". " + direct + ". " + comparison;
-  return { summary, confirmations, reversed, confirmed: count(fresh, confirmed), saved: eligible };
 }
 
 function controlSummary(file: Case, rows: Sample[]) {
@@ -525,8 +492,10 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
       ...matched("post"), question: "What changed after the refusal?",
       answer: "Both trials recorded analytics or ad responses before the choice. Responding destinations included " +
         shown(destinations(pre)) + ". " +
-        "We saw no matching requests after confirmation, including during the later check and when we reopened the page with the refusal saved." +
-        (subsequent.planned ? " We also saw none on the later sampled pages." : "")
+        ([after, reopened, subsequent].some(m => m.refs.some(r => r.matches.length)) ?
+          "We saw attempts blocked by page policy, with no matching 2xx responses after confirmation or on reopening." :
+          "We saw no matching requests after confirmation, including during the later check and when we reopened the page with the refusal saved.") +
+        (subsequent.planned ? " No matching 2xx responses appeared on the later sampled pages." : "")
     };
   }
   if (policy) return policy;
@@ -590,17 +559,21 @@ export function analyze(bundle: Bundle) {
     limit: "Check the scope of statement " + flagged.id + ". A shared script can serve several purposes. A response alone cannot show execution or use.",
     refs: [...refs([flagged.sample]), ...flagged.signalLead.refs]
   } : undefined;
-  const headline = lead(file, notes, first, controls, priority,
-    matrix.find(m => m.mode === "default" && m.document === "related"));
+  const headline = { ...lead(file, notes, first, controls, priority,
+    matrix.find(m => m.mode === "default" && m.document === "related")) };
   const visitor = visitorFinding(file, all, matrix, diagnostic);
   const study = studyCoverage(file, full);
   if (diagnostic.length) {
     const results = diagnostic.map(s => collection([s]));
+    const extra = diagnostic.map((s, i) => condition(file, s.mode) + " " + ratio(results[i])).join(", ");
+    headline.answer += " Separate follow-up on the homepage · analytics or ad responses · " + extra +
+      ". These visits are outside the primary counts.";
+    headline.refs = [...headline.refs, ...results.flatMap(m => m.refs)];
     notes.push({
       key: "diagnostic", question: "What did the extra signal test show?",
       answer: diagnostic[0].diagnostic + " Recognized collection on fresh visits · " +
-        diagnostic.map((s, i) => condition(file, s.mode) + " " + ratio(results[i])).join(", ") + ".",
-      limit: "This pair was triggered by earlier results. It cannot replace an inconclusive visit or establish a stable difference. It is excluded from primary counts and recommendations.",
+        extra + ".",
+      limit: "This pair was triggered by earlier results. It cannot replace an inconclusive visit or establish a stable difference. It is excluded from primary counts.",
       refs: [...refs(all.filter(s => s.profile >= 0 && s.step.document === "entry" && s.step.role === "page" &&
         ["default", "gpc", "dnt"].includes(s.mode))), ...results.flatMap(m => m.refs)]
     });

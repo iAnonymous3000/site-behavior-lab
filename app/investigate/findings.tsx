@@ -43,6 +43,14 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
     <h4>{v.answer}</h4>
     <p>{visitSentence(v)}{v.blocked ? " The browser also recorded " + amount(v.blocked, v.networkComplete) +
       (v.blocked === 1 ? " blocked request." : " blocked requests.") : ""}</p>
+    {!!v.hostCoverage?.examples.length && <details className={s.questions}>
+      <summary>{v.hostCoverage.withoutSummary === null ? "Check outside responses" : "Check hosts without a beacon summary"}</summary>
+      <p>Examples from this visit. Responses can come from cache. Missing summaries can reflect unsupported formats or incomplete capture.</p>
+      <div className={s.actions}>{v.hostCoverage.examples.map(({ index }) =>
+        <button key={index} type="button" onClick={() => openRequest(index)}>
+          <bdi>{label(arm.network[index].domain)}</bdi> · #{index + 1} →
+        </button>)}</div>
+    </details>}
     {file.review && <p className={s.notice}>{file.review.finding} {file.review.limit}{" "}
       <a href={staticAssetPath(file.review.path)}>Read the document review</a>.</p>}
     {timing && <p className={s.muted}>Visit {v.visit}{timing}</p>}

@@ -54,7 +54,7 @@ export type Sample = {
   id: string; path: string; profile: number; diagnostic?: string; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
   visit: Visit | null; usable: boolean; reasons: string[]
 };
-export type Reference = { sample: Sample; contexts?: boolean; matches: Row[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
+export type Reference = { sample: Sample; contexts?: boolean; matches: Row[]; recipients?: import("./record").Recipient[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
 export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
 
 export function noticeCandidate(s: Sample) {

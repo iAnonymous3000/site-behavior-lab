@@ -59,7 +59,13 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
     questions.push(...investigationBrief(bundle, analysis, paths));
     for (const q of [...(analysis.visitor ? [analysis.visitor] : []), ...analysis.notes]) {
       questions.push({ id: "finding-" + questions.length, question: q.question, answer: q.answer,
-        limit: q.limit, next: "Check the cited trial and any missing controls.", pointers: cited(q.refs) });
+        limit: q.limit, next: q === analysis.visitor ? analysis.visitor.next + " Interpretation · " + analysis.visitor.reader :
+          "Check the cited trial and any missing controls.", pointers: cited(q.refs) });
+    }
+    const visitor = analysis.visitor;
+    if (visitor) for (const [i, row] of visitor.windows.entries()) {
+      questions.push({ id: "window-" + (i + 1), question: row.question, answer: row.answer, limit: visitor.limit,
+        next: visitor.next, pointers: cited(row.refs) });
     }
     for (const d of source.statements) questions.push({
       id: "statement-" + d.id, question: analysis.page(d.sample) + " · " + d.task + " · “" + d.quote + "”",

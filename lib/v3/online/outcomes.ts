@@ -1,12 +1,12 @@
 /** Claims spanning documents must keep the decision, page, profile and
  * request together. These are views of checked evidence, never saved verdicts. */
-import { isThirdParty } from "../../domain-utils";
+import { refusalReadings, visitWindows, WINDOW_LIMIT, WINDOW_NEXT, READER } from "./visit-windows";
 import type { Snapshot, JourneyRequest } from "../journey/evidence";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import { collectionEvidence } from "./collection";
 import { requestCoverageGap } from "./coverage";
-import { collection as activity, complete, condition, count, every, ratio, type Comparison, type Reference, type Sample } from "./observations";
+import { collection as activity, shown, complete, condition, count, every, ratio, type Comparison, type Reference, type Sample } from "./observations";
 import { LEGACY_VERSION } from "./protocol";
 import { directRefusal } from "./record";
 import type { Case, Visit } from "./record";
@@ -270,107 +270,78 @@ function quiet(s: Sample) {
     !v.observed.requests.some(r => r.kind === "account-flow" || r.kind === "stripe-signal");
 }
 
-/** Only recommend a sequence that was actually exercised on every sampled
- * page with positive controls, including the change and the reopening.
- * A single diagnostic is identified as such and never outranks a repeat
- * solely because its denominator is smaller. */
-export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], diagnostic: Sample[] = []): Finding | null {
+/** A descriptive contrast needs complete, matched pages. Do not rank
+ * conditions or infer protection. The time windows retain observations
+ * independently of the stricter whole-sequence comparison. */
+export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], diagnostic: Sample[] = []) {
   const baseline = matrix.filter(t => t.mode === "default");
-  const { settings, optOut } = chooseControls(file.discovery);
   if (!baseline.length) return null;
+  const windows = visitWindows(file, [...all, ...diagnostic]);
+  const { settings, optOut } = chooseControls(file.discovery);
   const rows = (mode: Variant) => all.filter(s => s.profile >= 0 && s.mode === mode);
-  const compare = (mode: Variant) => {
+  const active = baseline.some(t =>
+    [t.metrics.collection, t.metrics.account, t.metrics.stripe].some(m => m.tested >= 2 && every(m)));
+  const eligible = file.stop === "complete" && !rows("default").some(requestCoverageGap);
+  const modes = ["default", "gpc", "dnt", "analytics-off", "gpc-analytics-off", "telemetry-off"] as const;
+  const sections = modes.flatMap(mode => {
     const group = rows(mode);
-    if (!group.length || group.some(requestCoverageGap)) return null;
+    if (!group.length) return [];
     const pages = matrix.filter(t => t.mode === mode);
-    if (pages.length !== baseline.length || !pages.every(t => t.group.every(quiet))) return null;
     const trials = new Set(group.map(s => s.profile)).size;
-    // The precommitted third signal pair covers only the entry. A trial
-    // with a missing result still has a planned Sample and fails above.
-    for (const { document } of baseline) {
-      const measured = pages.find(t => t.document === document);
-      const planned = new Set(group.filter(s => s.step.document === document).map(s => s.profile));
-      if (!measured || measured.group.length !== planned.size || !measured.group.every(s => planned.delete(s.profile))) return null;
-    }
     const telemetry = mode === "telemetry-off";
     const action = telemetry || mode === "analytics-off" || mode === "gpc-analytics-off";
     const changed = group.filter(s => s.step.role === (telemetry ? "opt-out" : "settings"));
     const opened = group.filter(s => s.step.role === (telemetry ? "opt-out-reopened" : "reopened"));
-    if (action && (!(telemetry ? optOut : settings) || changed.length !== trials || opened.length !== trials ||
-      !changed.every(s => s.visit!.observed.confirmed !== null && s.visit!.readback) ||
-      !opened.every(s => s.visit!.readback))) return null;
-    // Do not recommend a quieter network trace if the action also
-    // switched advertising commands from denied to granted.
-    if (changed.some(s => names.some(k => s.visit!.observed.before?.mode[k] === false &&
-      (state(s.visit!)?.[k] || s.visit!.observed.after?.mode[k] ||
-        opened.some(o => o.profile === s.profile && o.visit!.observed.before?.mode[k]))))) return null;
-    const during = action && ![...changed, ...opened].every(quiet);
-    const continuing = action && (opened.some(s => !quiet(s)) || changed.some(s => {
-      const v = s.visit!;
-      const when = v.observed.choice;
-      if (when === null) return false;
-      const { matches, flows } = collectionEvidence(v);
-      return [...matches, ...flows, ...v.observed.requests.filter(r =>
-        r.kind === "account-flow" || r.kind === "stripe-signal")].some(r => r.started >= when);
+    const grantsChanged = () => {
+      if (changed.some(s => names.some(k => s.visit?.observed.before?.mode[k] === false &&
+        (state(s.visit)?.[k] || s.visit.observed.after?.mode[k] ||
+          opened.some(o => o.profile === s.profile && o.visit?.observed.before?.mode[k]))))) return true;
+      return false;
+    };
+    const permission = grantsChanged();
+    const matched = () => {
+      if (mode === "default" || !eligible || !active || trials < 2 || permission ||
+        group.some(requestCoverageGap) || pages.length !== baseline.length) return false;
+      for (const { document } of baseline) {
+        const measured = pages.find(t => t.document === document);
+        const planned = new Set(group.filter(s => s.step.document === document).map(s => s.profile));
+        if (!measured || measured.group.length !== planned.size || planned.size < 2 ||
+          !measured.group.every(s => planned.delete(s.profile) && quiet(s))) return false;
+      }
+      return !action || (!!(telemetry ? optOut : settings) && changed.length === trials && opened.length === trials &&
+        changed.every(s => s.visit!.observed.confirmed !== null && s.visit!.readback) &&
+        opened.every(s => s.visit!.readback));
+    };
+    const contrast = matched();
+    const primary = windows.filter(w => w.mode === mode && !w.diagnostic);
+    const extra = windows.filter(w => w.mode === mode && w.diagnostic);
+    const events = primary.flatMap(w => w.cells.map(c => {
+      const page = w.step.document === "related" ? "second page" : "homepage";
+      if (c.window === "later") return c.text.replace("on a later page", "later on the " + page);
+      return c.window === "page" ? c.text.replace("on the page", "on the " + page) : c.text;
     }));
-    return { mode, group, trials, pages, during, continuing, action, telemetry, gpc: mode === "gpc" || mode === "gpc-analytics-off" };
+    const { confirmations: confirmed, observed: saved } = refusalReadings(changed, opened, mode);
+    const steps = action ? "Choice attempted " + changed.filter(s => s.visit && s.visit.observed.choice !== null).length +
+      "/" + changed.length + ", confirmed " + confirmed.length + "/" + changed.length +
+      ", saved on return " + saved.length + "/" + opened.length + " (planned trials). " : "";
+    const sites = [...new Set(primary.flatMap(w => w.outside.sites))];
+    const label = condition(file, mode);
+    const answer = label + (trials === 1 ? " · one diagnostic profile" : "") + " · " + steps +
+      "Matching responses " + events.join(", ") + "." +
+      (permission ? " An advertising permission changed from denied to granted." : "") +
+      (contrast ? " The default match did not repeat on the paired content pages." : "") +
+      (sites.length ? " Outside responses across these visits included " + shown(sites) + "." : "") +
+      extra.map(w => " Separate extra " + label + " diagnostic · " + w.cells[0].text + "." +
+        (w.outside.sites.length ? " Outside responses on that visit included " + shown(w.outside.sites) + "." : "")).join("");
+    return [{ mode, answer, contrast, permission, refs: [...primary, ...extra].flatMap(w => w.refs) }];
+  });
+  const intro = !eligible ? "The run or default coverage is incomplete. Compare individual observations only." :
+    !active ? "The default visits did not establish a repeated match in these categories." :
+      "Read each page and time window separately. A difference in these visits cannot establish a protective effect.";
+  const answer = [intro, ...sections.map(s => s.answer)].join(" ");
+  return {
+    key: "visitor", question: "What changed in these visits?", answer, intro, sections, windows,
+    limit: WINDOW_LIMIT + " Request fields can be unreadable even when a response is recorded.",
+    next: WINDOW_NEXT, reader: READER, refs: sections.flatMap(s => s.refs)
   };
-  // At least one of the same three outcomes must repeat on the same
-  // default page. Do not compare a single unrelated background response.
-  const active = baseline.find(t =>
-    [t.metrics.collection, t.metrics.account, t.metrics.stripe].some(m => m.tested >= 2 && every(m)));
-  const modes = ["gpc", "analytics-off", "gpc-analytics-off", "telemetry-off"] as const;
-  const picks = modes
-    .flatMap(mode => { const trial = compare(mode); return trial ? [trial] : []; })
-    .sort((a,b) => Number(a.during) - Number(b.during) || b.trials - a.trials);
-  const eligible = file.stop === "complete" && !rows("default").some(requestCoverageGap);
-  const chosen = eligible && active && picks[0];
-  const limit = "This compares recognized analytics, ad and supported account or payment requests on the sampled pages. Request fields can be unreadable even when a response is recorded. Other traffic, stored cookies and server processing can remain.";
-  const base = { key: "visitor", question: "What can a visitor do?", limit };
-  if (!chosen) {
-    const compared = modes.filter(m => rows(m).length);
-    const groups: Variant[] = eligible && active ? ["default", ...compared] : ["default"];
-    const sampled = matrix.filter(t => groups.includes(t.mode));
-    return { ...base, answer: !eligible ? "The study or its baseline is incomplete. No sequence can be recommended from this run." : !active
-      ? "The default visits did not establish a repeated match in the request categories used for this comparison. Review other activity separately."
-      : "The tested conditions do not support a recommendation across all sampled pages. Conditions compared with default visits · " +
-        compared.map(m => condition(file, m)).join(", ") + ".",
-      refs: [...sampled.flatMap(t => [...t.metrics.collection.refs, ...t.metrics.account.refs, ...t.metrics.stripe.refs]),
-        ...references(groups.flatMap(rows).filter(s => s.step.role !== "page"))] };
-  }
-  const steps: string[] = [];
-  if (chosen.gpc) steps.push("Enable Global Privacy Control before opening this site.");
-  if (chosen.telemetry && optOut) {
-    steps.push("Use the telemetry opt-out on " + optOut.path + ". Wait for confirmation and reopen the page.");
-  } else if (chosen.action && settings) {
-    const what = settings.visit.control === "radio" ? "turn off Analytics and save" : "use the refusal control";
-    steps.push("On " + settings.path + ", " + what + ". Wait for confirmation and reopen the page.");
-  }
-  const paths = baseline.map(t => t.group[0].step.path);
-  if (chosen.pages.some(t => t.group.length !== chosen.trials)) {
-    const visits = chosen.pages.map(t => t.group[0].step.path + " (" + t.group.length + " visits)");
-    steps.push("None of the measured requests appeared under this condition on " + visits.join(" or ") + ".");
-  } else {
-    steps.push("In " + (chosen.trials === 1 ? "one diagnostic profile" : chosen.trials + " fresh profiles") +
-      ", none of the measured requests appeared on " + paths.join(" or ") + " under this condition.");
-  }
-  if (chosen.during) steps.push(chosen.continuing
-    ? "Matching request attempts were recorded on the settings page at or after the choice or on reopening."
-    : "Matching request attempts were recorded on the settings page before the choice. None were recorded after the choice or on reopening.");
-  else if (chosen.action) steps.push("No matching responses were observed on the settings page or on reopening.");
-  const host = new URL(file.origin).hostname;
-  const persistent = count(chosen.group, v => v.after ? v.after.persistent > 0 : null);
-  const outside = count(chosen.group, v => v.recipients.some(r => r.responses && isThirdParty(host, r.site)));
-  if (persistent.tested || outside.yes) {
-    steps.push("Across this sequence, visits ending with persistent cookies · " + ratio(persistent) +
-      ". Visits with third-party responses in the inventory · " + ratio(outside) + ".");
-  }
-  if (chosen.gpc) steps.push("GPC was simulated with both the browser property and header.");
-  const exceptions = diagnostic.filter(s => s.mode === chosen.mode && s.usable && !!s.visit &&
-    (collectionEvidence(s.visit).result === true || s.visit.observed.requests.some(r => response(r) &&
-      (r.kind === "account-flow" || r.kind === "stripe-signal"))));
-  if (exceptions.length) steps.push("A separate extra " + condition(file, chosen.mode) +
-    " visit did record a matching response. It is outside the primary comparison, so the result varied.");
-  return { ...base, answer: steps.join(" "), refs: [...active.metrics.collection.refs, ...active.metrics.account.refs,
-    ...active.metrics.stripe.refs, ...references(chosen.group), ...references(exceptions)] };
 }

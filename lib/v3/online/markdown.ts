@@ -42,8 +42,13 @@ export function markdown(bundle: Bundle, result: Analysis) {
   }
   if (result.highlights.length) lines.push(...result.highlights.map(q => "- " + q.summary), "");
   if (result.visitor) {
-    lines.push("### " + result.visitor.question, "", result.visitor.answer, "", result.visitor.limit, "");
-    evidenceFor(result.visitor);
+    const v = result.visitor;
+    lines.push("### " + v.question, "", v.intro, "", v.limit, "", ...v.sections.map(s => "- " + s.answer),
+      "", v.next, "", "Interpretation · " + v.reader, "");
+    for (const row of v.windows) {
+      lines.push("#### " + row.question, "", row.answer, "");
+      evidenceFor(row);
+    }
   }
   lines.push("### Test coverage", "", result.study.repeat ? "Repeat mode" : "Standard mode", "",
     "| Check | Status | Details |", "|---|---|---|");
