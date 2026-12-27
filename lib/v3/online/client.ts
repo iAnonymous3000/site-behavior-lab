@@ -18,7 +18,7 @@ function refused(r: Response) {
   const reason = r.status === 429 ? "The investigation or scan limit was reached. " + retry
     : r.status === 401 ? "Check your scanner access key."
       : r.status === 403 ? "This scanner did not authorize the investigation."
-        : r.status === 400 ? "Review the domain and permissions, then repeat the verification check."
+        : r.status === 400 ? "The scanner did not accept this plan. Check the domain and permissions. During an update, the page and scanner can use different versions. Reload later and verify again."
           : r.status === 503 ? "The scanner is busy or unavailable. If the reply was lost, some visits may already have run. " + retry
             : "The scanner did not return an investigation. Some visits may already have run. Refresh before trying again.";
   return new InvestigationProblem(reason);

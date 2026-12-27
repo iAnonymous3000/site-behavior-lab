@@ -1,6 +1,8 @@
 /** An unsigned view of verified input, shared by the browser, CLI and stdio
  * server. Reduced output is a separate allowlist. Never redact by searching
  * page strings or by serializing a Casebook, Bundle, Analysis or Sample. */
+import { claimChecks, statusText } from "../online/claim-check";
+import { DESTINATION_COUNTS } from "../online/visit-windows";
 import { analyze, type Analysis } from "../online/analysis";
 import { alternative, destinationNotes, investigationBrief, traces, type BriefLine } from "../online/brief";
 import type { Bundle } from "../online/evidence";
@@ -66,11 +68,24 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
     if (visitor) for (const [i, row] of visitor.windows.entries()) {
       questions.push({ id: "window-" + (i + 1), question: row.question, answer: row.answer, limit: visitor.limit,
         next: visitor.next, pointers: cited(row.refs) });
+      for (let start = 0; start < row.outside.details.length; start += 8) {
+        const batch = row.outside.details.slice(start, start + 8);
+        questions.push({ id: "destinations-" + (i + 1) + "-" + start, question: row.question + " · Outside destinations",
+          answer: batch.map(d => d.detail).join(". "), limit: DESTINATION_COUNTS,
+          next: visitor.next, pointers: cited(batch.flatMap(d => d.refs)) });
+      }
     }
-    for (const d of source.statements) questions.push({
-      id: "statement-" + d.id, question: analysis.page(d.sample) + " · " + d.task + " · “" + d.quote + "”",
-      answer: d.answer, limit: d.limit, next: d.next, pointers: [d.pointer, ...cited(d.observations)]
-    });
+    const claims = claimChecks(bundle, analysis);
+    for (const d of source.statements) {
+      const item = claims.find(c => c.id === "statement-" + d.id)!;
+      questions.push({
+        id: item.id, question: analysis.page(d.sample) + " · " + d.task + " · “" + d.quote + "”",
+        answer: [statusText[item.status], ...item.exceptions, item.observation, d.answer].filter(Boolean).join(" "),
+        limit: [d.limit, "Assumption · " + item.assumption, item.counter, item.attribution].join(" "),
+        next: d.next + " " + item.schema + " · " + item.test,
+        pointers: [d.pointer, ...item.pointers, ...cited(d.observations)]
+      });
+    }
     for (const { id, visit, path } of all) {
       if (!visit) continue;
       const review = visit.detail?.review;
@@ -148,7 +163,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
 }
 export type View = ReturnType<typeof studyView>;
 
-export function portable(studies: { bundle: Bundle; sha256?: string }[], disclosure: Disclosure,
+export function portable(studies: { bundle: Bundle; sha256?: string; analysis?: Analysis }[], disclosure: Disclosure,
   pins: { issuer?: boolean; checkpoint?: boolean } = {}) {
   const included = disclosure === "cited";
   return {
@@ -157,8 +172,8 @@ export function portable(studies: { bundle: Bundle; sha256?: string }[], disclos
       pinnedIssuer: !!pins.issuer, pinnedCheckpoint: !!pins.checkpoint,
       scope: "Pins apply only to verified input. Resolve each pointer from its own original study, never the case wrapper."
     },
-    studies: studies.map(({ bundle, sha256 }, i) => ({
-      study: i + 1, originalSha256: included && sha256 ? sha256 : null, ...studyView(bundle, disclosure)
+    studies: studies.map(({ bundle, sha256, analysis }, i) => ({
+      study: i + 1, originalSha256: included && sha256 ? sha256 : null, ...studyView(bundle, disclosure, analysis)
     })),
     comparisons: studies.slice(1).map(({ bundle }, i) => {
       const comparison = compareStudies(studies[i].bundle, bundle);

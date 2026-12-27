@@ -1,3 +1,5 @@
+import { claimChecks, statusText } from "./claim-check";
+import { DESTINATION_COUNTS } from "./visit-windows";
 import { noticeWarning } from "./notice";
 import { controlName } from "./record";
 import { channelCounts, requestSummary } from "./activity";
@@ -47,6 +49,8 @@ export function markdown(bundle: Bundle, result: Analysis) {
       "", v.next, "", "Interpretation · " + v.reader, "");
     for (const row of v.windows) {
       lines.push("#### " + row.question, "", row.answer, "");
+      if (row.outside.details.length) lines.push(DESTINATION_COUNTS, "",
+        ...row.outside.details.map(d => "- " + d.detail), "");
       evidenceFor(row);
     }
   }
@@ -122,11 +126,18 @@ export function markdown(bundle: Bundle, result: Analysis) {
         " · SHA-256 `" + d.passage.sha256 + "`"] : []),
       ...(d.context.block !== d.passage.block ? ["Context block " + d.context.block + " · SHA-256 `" + d.context.sha256 + "`"] : []), "");
   }
+  const claims = claimChecks(bundle, result);
   for (const d of result.source.statements) {
+    const item = claims.find(c => c.id === "statement-" + d.id)!;
     lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
       (d.context ? " · inferred topic · " + d.context.section + " · " + d.context.location + " · passage SHA-256 `" + d.context.sha256 + "`" : ""),
       "", "Statement · `" + d.pointer + "` · " + result.page(d.sample),
       "", (d.review ? "Review in context. " : "") + d.answer, "", d.limit, "", "Follow up · " + d.next, "");
+    lines.push(item.schema + " · " + item.id + " · " + item.test, "", item.question, "",
+      "**" + statusText[item.status] + "**", "", ...item.exceptions, item.observation ?? "",
+      "Assumption · " + item.assumption, "", "Counterevidence and limits · " + item.counter, "",
+      item.attribution, "", item.challenge, "");
+    if (item.observation) lines.push("Supporting row · `" + item.pointers[0] + "`", "");
     evidenceFor({ refs: d.observations });
     const ids = d.observations.flatMap(r => r.sample.visit ? [r.sample.id] : []);
     if (ids.length) lines.push("", "Compared visits · " + ids.join(", "));

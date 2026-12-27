@@ -369,3 +369,77 @@ test("a regional default is unknown until updated and hidden inline policy text 
   assert.equal(await describePage(page, plan, o), false);
   assert.ok(o.gaps.includes("state"));
 });
+
+// Acceptance exists only in this closed, in-memory fixture. The online
+// workflow can attempt only refusal. The intercepted 204 is a simulated
+// response, never evidence of a real server receiving or retaining data.
+test("fresh acceptance and refusal profiles separate confirmed choices from later traffic", { timeout: 45_000 }, async t => {
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  const variants = ["accept", "refuse", "continues"] as const;
+  for (const order of [variants, [...variants].reverse()]) for (const variant of order) {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const aliases = new ProfileAliases();
+    try {
+      const allowed = variant === "accept";
+      const sent = allowed || variant === "continues";
+      const events: string[] = [];
+      await context.route("**/*", route => {
+        const request = route.request();
+        const target = new URL(request.url());
+        if (request.method() !== "GET" || target.origin !== new URL(url).origin) return route.abort();
+        if (target.pathname === "/g/collect") {
+          events.push(target.searchParams.get("en")!);
+          return route.fulfill({ status: 204 });
+        }
+        if (request.url() !== url) return route.abort();
+        return route.fulfill({ contentType: "text/html", body: banner + `<script>
+          const record = async (event) => {
+            if (document.cookie.includes("analytics_consent=granted") || ${variant === "continues"})
+              await fetch("/g/collect?tid=G-FI12345678&v=2&cid=112233445.776655443&en=" + event);
+            document.title = event;
+          };
+          const dialog = document.querySelector("section");
+          if (document.cookie.includes("analytics_consent=")) { dialog.remove(); record("page_view"); }
+          else dialog.onclick = e => {
+            document.cookie = "analytics_consent=" + (e.target.id === "yes" ? "granted" : "denied") + "; Secure; Path=/";
+            dialog.remove();
+            record("choice");
+          };
+        </script>` });
+      });
+      for (const open of [true, false]) {
+        const page = await context.newPage();
+        const v = blankVisit("entry", { role: open ? "settings" : "reopened", page: 0 });
+        const o = v.observed;
+        const trace = await startTrace(page, o, "example.org", aliases, null, null, gap => o.gaps.push(gap));
+        await page.goto(url);
+        const controls = await inspectControls(page, url);
+        const read = () => snapshot(page, controls, aliases, false);
+        if (open) {
+          v.control = controls.kind;
+          o.before = (await read()).state;
+          assert.equal(o.before.analytics, null);
+          assert.deepEqual(events, []);
+          if (allowed) await page.getByRole("button", { name: "Accept all", exact: true }).click();
+          else {
+            await decline(page, url, v, controls.kind, controls, "analytics-off",
+              async () => Math.floor(performance.now()), read, AbortSignal.timeout(5000));
+            assert.notEqual(o.confirmed, null);
+          }
+        }
+        const event = open ? "choice" : "page_view";
+        await page.waitForFunction(expected => document.title === expected, event, { timeout: 3000 });
+        assert.equal((await read()).state.analytics, allowed);
+        await trace.finish();
+        assert.deepEqual(o.requests.filter(r => r.kind === "ga4").map(r => [r.events, r.status]), sent ? [[[open ? "other" : event], 204]] : []);
+        assert.deepEqual(events, !sent ? [] : open ? ["choice"] : ["choice", "page_view"]);
+        assert.doesNotMatch(JSON.stringify(o), /112233445|G-FI12345678|analytics_consent=/);
+        await page.close();
+      }
+    } finally {
+      aliases.dispose();
+      await context.close();
+    }
+  }
+});

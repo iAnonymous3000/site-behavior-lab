@@ -87,17 +87,19 @@ export function cookieTest(rows: Sample[], quote: string) {
 export function fieldTest(rows: Sample[], quote: string) {
   const field = /title/i.test(quote) ? "page-title" : "page-location";
   const m = metric(at(rows, "default", "entry").filter(s => !s.diagnostic), (_, r) => r.fields.includes(field));
-  const tests: Test[] = [["Default homepage visits with a " + field + " field and a GA4 response", m]];
+  const name = field === "page-title" ? "page title" : "page URL";
+  const tests: Test[] = [["Default homepage visits with a value in the " + name + " field and an HTTP 2xx response", m]];
   const { basis, named } = first(m);
   const attempts = m.refs.filter(ref => ref.matches.some(r => !response(r)));
   return outcome(tests, {
-    status: decision(tests, basis, named), basis, question: "Did a page-owned GA4 request with a nonempty " + field + " field receive a 2xx response?",
-    assumption: "The GA4 parameter represents the named field and the responding Google Analytics domain is the intended recipient.",
+    status: decision(tests, basis, named), basis,
+    question: "Did the page send a value in the Google Analytics 4 " + name + " field and get a successful response (HTTP 2xx)?",
+    assumption: "The field held the actual " + name + " and the responding domain belonged to the service named in the notice.",
     counter: (attempts.length ? "The field appeared on attempts without a 2xx response in " +
       attempts.map(r => r.sample.id).join(", ") + ". " : "") +
       (basis && !named ? "Only a compatible endpoint was matched. Its onward destination is unknown. " : "") +
-      "A field can contain a placeholder. " + (m.tested - m.yes) + " covered visits had no such match."
-  }, "The field value is withheld. Missing, encoded or unreadable fields cannot establish absence. A response may be cached.",
+      "The field could contain a placeholder. The recording keeps the field name and withholds the value."
+  }, "A response could come from cache. Encoded or unreadable fields can hide a match.",
   "Check the request mapping and the recipient’s field configuration for these pages.");
 }
 

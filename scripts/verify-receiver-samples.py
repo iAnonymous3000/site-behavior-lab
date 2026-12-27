@@ -140,9 +140,67 @@ def recount(identity, version, sample):
     return expected
 
 
+def recount_notice(item, raw):
+    """Check the two synthetic policy counterexamples, without any Lab reader."""
+    require(sha256(raw).hexdigest() == item["sha256"], "policy study bytes")
+    study = json.loads(raw)
+    source = study["evidence"]
+    require(source["intent"]["version"] == "sbl-online/10" and
+            source["origin"] == "https://example.org" and "receipt" not in study, "local policy identity")
+    blocks = [" ".join(part.split()) for part in item["notice"].split("\n\n") if part.strip()]
+    notice = source["discovery"][1]["visit"]["notice"]
+    require(notice["identified"] and not notice["truncated"] and
+            notice["sha256"] == sha256("\n".join(blocks).encode()).hexdigest(), "notice digest")
+    require("We never send page titles to Google Analytics." in blocks and
+            "The _ga cookie expires within 12 days." in blocks, "policy statements")
+    qualified = item["id"] == "qualified"
+    require(("a fictional service" in blocks[-1]) == qualified, "policy qualification")
+    rows = list(visits(item["id"], source))
+    require(len(rows) == len(item["receiver"]) == 12, "policy visits")
+    totals = Counter()
+    for number, ((visit, usable, _), row) in enumerate(zip(rows, item["receiver"]), 1):
+        observed = visit["observed"]
+        doc, = (request for request in observed["requests"] if request["kind"] == "document")
+        require(usable and not visit["incompleteNetwork"], "policy visit coverage")
+        counts = responses(visit)
+        titles = sum(r["owner"] == "page" and r["kind"] == "ga4" and
+                     r["destination"] == "google-analytics.com" and r["delivery"] == "response" and
+                     r["status"] == 204 and "page-title" in r["fields"] for r in observed["requests"])
+        home = int(visit["document"] == "entry")
+        require(row == dict(visit=number, home=home, gpc=int(doc["wire"]["gpc"]), dnt=int(doc["wire"]["dnt"]),
+                            tag=counts["tag"], pageViews=counts["pageViews"], titles=titles), "policy receiver")
+        require(titles == counts["tag"] == counts["pageViews"] == home, "policy route")
+        if home:
+            require(observed["after"]["ttl"]["ga"] > 12 * 86400 + 1, "remaining lifetime")
+        totals.update(row)
+    require(totals["home"] == 11 and totals["dnt"] == 4 and totals["gpc"] == 3, "policy controls")
+    return totals
+
+
+def verify_notices(root, expected):
+    with (root / "policy-examples-v10.json").open("rb") as stream:
+        data = stream.read(65537)
+    require(len(data) <= 65536 and sha256(data).hexdigest() == expected, "policy index digest")
+    manifest = json.loads(data)
+    names = ["direct", "qualified"]
+    require(manifest["format"] == "sbl-policy-examples/1" and manifest["protocol"] == "sbl-online/10" and
+            [entry["id"] for entry in manifest["examples"]] == names, "policy index")
+    for name, item in zip(names, manifest["examples"]):
+        file = "policy-" + name + "-v10.json"
+        require(item["file"] == file, "policy filename")
+        with (root / file).open("rb") as stream:
+            counts = recount_notice(item, stream.read(131073))
+        print(name, "12 visits,", counts["titles"], "title parameters and lifetimes over 12 days,",
+              counts["dnt"], "DNT headers including the header-only control")
+    print("Only the second notice describes a fictional service. Review scope before interpreting identical observations.")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--policy":
+        verify_notices(Path(sys.argv[3]), sys.argv[2])
+        sys.exit(0)
     if len(sys.argv) > 2:
-        raise SystemExit("Usage: python3 verify-receiver-samples.py [directory containing all four archives]")
+        raise SystemExit("Usage: python3 verify-receiver-samples.py [archive directory] or --policy INDEX_SHA256 DIRECTORY")
     root = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(__file__).resolve().parents[1] / "public/verification"
     runs = {}
     for key in SAMPLES:

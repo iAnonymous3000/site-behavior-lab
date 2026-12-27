@@ -76,11 +76,27 @@ function inventory(group: Sample[], host: string) {
       gap ? "outside responses unknown" : "no outside 2xx recorded") +
       (attempts.length ? " · attempts without 2xx at " + shown(attempts) : "");
   });
-  return { refs, sites, rows };
+  // Align inventory rows on exact destinations within this page and
+  // condition. Missing receipts have a lower bound only when the inventory
+  // is incomplete. Never treat a missing visit as a measured zero.
+  const targets = [...new Set(refs.flatMap(r => r.recipients.map(d => d.site)))].sort();
+  const details = targets.map(site => {
+    const evidence = refs.map(r => ({ ...r, recipients: r.recipients.filter(d => d.site === site) }));
+    const values = evidence.map(({ sample, recipients }) => {
+      const item = recipients[0];
+      const gap = !sample.usable || !sample.visit || sample.visit.incompleteNetwork;
+      if (!item && gap) return sample.id + " unknown";
+      const numbers = (item?.responses ?? 0) + " of " + (item?.attempts ?? 0);
+      return sample.id + " " + numbers + (gap ? " recorded (partial)" : "");
+    });
+    return { site, detail: site + " · " + values.join(", "), refs: evidence };
+  });
+  return { refs, sites, rows, details };
 }
 
 export const WINDOW_LIMIT = "Counts are visits with a 2xx response to a recognized analytics, ad, account or payment request, grouped by request start. A response may be cached. Outside domains cover the whole visit. Their counters cannot identify fields, purpose or server storage.";
 export const WINDOW_NEXT = "Compare the request times, response status and saved state in the cited visits. Check the complete recipient list for other traffic.";
+export const DESTINATION_COUNTS = "Outside destinations · 2xx responses out of attempts in each visit. Both counts cover the whole visit. Partial rows can miss responses.";
 export const READER = "sbl-reader/2";
 
 export function visitWindows(file: Case, samples: Sample[]) {

@@ -639,7 +639,7 @@ export function analyze(bundle: Bundle) {
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."
   ];
   return {
-    all: full, matrix, recipients, source, government, registration, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
+    evidenceSha256: bundle.sha256, all: full, matrix, recipients, source, government, registration, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
     sequence: timeline(all), patterns,
     name: (mode: Variant) => condition(file, mode), page: pageName
   };

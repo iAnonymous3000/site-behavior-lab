@@ -60,7 +60,9 @@ const savedChoice = bannerSource === "cookieyes" ? "cookieyes-consent=consentid:
   bannerSource === "complianz" ? "cmplz_statistics=deny" : "analytics_consent=denied";
 const continued = process.argv[3] === "--continued";
 const eventsOnly = process.argv[3] === "--events-only";
-const notice = process.argv[3] === "--notice" || continued || eventsOnly;
+const fictional = process.argv[3] === "--fictional";
+const passages = fictional || process.argv[3] === "--passages";
+const notice = passages || process.argv[3] === "--notice" || continued || eventsOnly;
 assert.ok(!process.argv[3] || series || quiet || denied || variable || contexts || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
@@ -121,6 +123,19 @@ function html(path) {
       navigator.serviceWorker.register("/sw.js"); window.helper=new Worker("/worker.js")
     </script>
     </body></html>`;
+  if (passages) {
+    const content = path === paths[1] ? `<h1>Website privacy policy</h1>
+      <p>If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the site.</p>
+      <p>We never send page titles to Google Analytics.</p>
+      <p>The _ga cookie expires within 12 days.</p>
+      <p>We never use Google Analytics to identify you.</p>` :
+      `<h1>Example service</h1><a href="/legal/privacy-policy">Privacy policy</a>
+      <script>document.cookie="_ga=GA1.2.238572.1436613790; Secure; Max-Age=1728000; Path=/";</script>
+      <script src="https://www.googletagmanager.com/gtag/js?id=AW-1903376424"></script>
+      <img alt="" src="https://www.google-analytics.com/g/collect?v=2&amp;tid=G-TEST&amp;cid=1.2&amp;en=page_view&amp;dt=fixture-secret">`;
+    return '<!doctype html><html lang="en"><title>Example service</title><body style="height:2500px">' + content +
+      '<p>This is a controlled public information page for ' + (fictional ? "a fictional" : "this") + ' service. All requests stay in the local test.</p></body></html>';
+  }
   if (notice) {
     const content = path === paths[1] ? `<h1>Privacy policy</h1>
       <p>Last updated December 19, 2026</p>
@@ -264,6 +279,7 @@ try {
       if (exercise) return exercise.serve(req, res, url);
       log.push({
         phase, host: url.hostname, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
+        titleSeen: passages && url.searchParams.get("dt") === "fixture-secret",
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
       if (denied) return res.writeHead(429, { "content-type": "text/html" }).end("<title>Too many requests</title>");
@@ -312,7 +328,7 @@ try {
   proxy = await startPublicScanProxy({
     // These hostnames are protocol labels only. The injected dial always
     // connects to the fixture's 127.0.0.1 TLS socket, including third parties.
-    resolveHost: async hostname => ["example.org", "example.net", "www.clarity.ms", "www.facebook.com", "www.googletagmanager.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
+    resolveHost: async hostname => ["example.org", "example.net", "www.clarity.ms", "www.facebook.com", "www.googletagmanager.com", "www.google-analytics.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
     connectUpstreamForTests: () => connect(server.address().port, "127.0.0.1")
   });
   // Chromium checks the worker script outside Playwright's per-context
@@ -485,6 +501,37 @@ async function rehearse(driver) {
       ], sample.id);
     }
     console.log("Matched 27 attributed responses and two worker responses with uncertain attribution.");
+  } else if (passages) {
+    const { claimChecks } = load("v3/online/claim-check");
+    const report = analyze(result);
+    assert.equal(evidence.intent.version, "sbl-online/10");
+    assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice"]);
+    assert.equal(report.observed, 12);
+    const checks = claimChecks(result, report);
+    const byKind = Object.fromEntries(checks.map(c => [c.kind, c]));
+    assert.equal(checks.length, 4);
+    assert.deepEqual(Object.fromEntries(checks.map(c => [c.kind, c.status])), {
+      "dnt-ads": "observed", "ga-field": fictional ? "inconclusive" : "conditional-conflict",
+      "ga-expiry": fictional ? "inconclusive" : "conditional-conflict", "identity-use": fictional ? "inconclusive" : "outside"
+    });
+    const direct = check => check.pointers[0].slice(1).split("/").reduce((r, k) => r[k], result);
+    assert.equal(direct(byKind["dnt-ads"]).route, "google-ads-tag");
+    assert.equal(direct(byKind["ga-field"]).destination, "google-analytics.com");
+    assert.ok(direct(byKind["ga-field"]).fields.includes("page-title"));
+    if (fictional) {
+      assert.equal(byKind["ga-expiry"].test, "scope");
+      assert.equal(byKind["identity-use"].test, "scope");
+    } else assert.ok(direct(byKind["ga-expiry"]) > 12 * 86400 + 1);
+    for (const variant of ["default", "dnt"]) {
+      const visits = log.filter(e => e.phase.phase === "experiment" && e.phase.variant === variant);
+      for (const path of ["/", "/gtag/js", "/g/collect"]) {
+        const rows = visits.filter(e => e.path === path);
+        assert.equal(rows.length, 3);
+        assert.ok(rows.every(e => (e.dnt === "1") === (variant === "dnt")));
+        if (path === "/g/collect") assert.ok(rows.every(e => e.titleSeen));
+      }
+    }
+    assert.ok(!raw.includes("1903376424"));
   } else if (notice) {
     const report = analyze(result);
     assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice", "vendors", "cookie-notice"]);
@@ -658,6 +705,7 @@ async function rehearse(driver) {
         dnt: requests.filter(e => e.path === "/" && e.dnt === "1").length,
         refused: requests.filter(e => e.path === "/" && e.cookie.includes(savedChoice)).length,
         pageViews: requests.filter(e => e.event === "page_view").length,
+        ...(passages ? { titles: requests.filter(e => e.path === "/g/collect" && e.titleSeen).length } : {}),
         ...(partialFields ? { clarity: count("/collect"), zaraz: count("/cdn-cgi/zaraz/t") } : {}),
         scrolls: requests.filter(e => e.event === "scroll").length,
         tag: count("/gtag/js"), conversion: count("/pagead/viewthroughconversion/555444333/"), pixel: count("/tr/"),

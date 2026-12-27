@@ -11,13 +11,45 @@ export type Grade = "correct" | "incorrect" | "unsupported" | "inconclusive" | "
 export type Result = { key: string; question: string; result: Grade; expected: number | null;
   observed: number | null; reason: string };
 
-export function scoreReceiver(plan: Plan, receipts: Receipt[], links: Join[], visits: ScoredVisit[]) {
+type RequestRow = { kind: string; status: number | null; delivery: string; events: string[] };
+type RecordVisit = { observed: { requests: RequestRow[] } };
+type Recorded = { evidence: { discovery: { visit: RecordVisit }[];
+  profiles: { variant: string; round: number; visits: RecordVisit[] }[] } } |
+  { visits: { key: string; rows: { kind: string; status: number | null }[] }[] };
+
+// The public summary can establish only visit membership, distinctness
+// and multiplicity. Resolve the actual row in the saved, selected record
+// as well whenever we have it. No generic object traversal.
+function citesViews(visit: ScoredVisit, index: number, source?: Recorded) {
+  const lab = index === 0 ? "/evidence/discovery/0/visit/observed/requests/" :
+    "/evidence/profiles/" + (index - 1) + "/visits/0/observed/requests/";
+  const browser = "/visits/" + index + "/rows/";
+  const { pointers } = visit;
+  if (!pointers.length || pointers.length !== visit.replies.view || new Set(pointers).size !== pointers.length) return false;
+  const prefix = pointers[0].startsWith(lab) ? lab : browser;
+  return pointers.every(pointer => {
+    const row = pointer.slice(prefix.length);
+    if (!pointer.startsWith(prefix) || !/^(0|[1-9]\d{0,5})$/.test(row)) return false;
+    if (!source) return true;
+    if ("visits" in source) {
+      const page = source.visits[index], hit = page?.rows[+row];
+      return prefix === browser && page?.key === visit.key && hit?.kind === "view" && hit.status === 204;
+    }
+    const profile = source.evidence.profiles[index - 1];
+    if (prefix !== lab || (index && (!profile || profile.variant + "-" + profile.round !== visit.key))) return false;
+    const page = index ? profile.visits[0] : source.evidence.discovery[0]?.visit;
+    const hit = page?.observed.requests[+row];
+    return hit?.kind === "ga4" && hit.delivery === "response" && hit.status === 204 && hit.events.includes("page_view");
+  });
+}
+
+export function scoreReceiver(plan: Plan, receipts: Receipt[], links: Join[], visits: ScoredVisit[], source?: Recorded) {
   const results: Result[] = [];
   const record = (key: string, question: string, result: Grade, expected: number | null,
     observed: number | null, reason = "") => results.push({ key, question, result, expected, observed, reason });
   const ids = new Set<number>();
   const used = new Set<string>();
-  for (const s of plan.slots) {
+  for (const [index, s] of plan.slots.entries()) {
     const key = s.key;
     const linked = links.filter(l => l.key === key);
     const matched = receipts.filter(r => r.ticket === linked[0]?.ticket);
@@ -77,7 +109,7 @@ export function scoreReceiver(plan: Plan, receipts: Receipt[], links: Join[], vi
     }
     const expected = s.views > 0;
     const result = visit.recognized === null ? "inconclusive" : visit.recognized !== expected ? "incorrect" :
-      !visit.pointers.length ? "unsupported" : "correct";
+      !citesViews(visit, index, source) ? "unsupported" : "correct";
     record(key, "reader", result, +expected, visit.recognized === null ? null : +visit.recognized,
       result === "correct" ? "" : "missing or uncited answer");
   }

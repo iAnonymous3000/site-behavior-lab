@@ -130,8 +130,11 @@ Usage:
                                     Local visits from your network. Review the plan before allowing a settings change.
   sbl findings <file.json> [--plan <plan.json>] [--expected-sha256 <hex>] [--format json|markdown]
                                     Offline. Recompute results and evidence pointers from the saved observations.
+  sbl check <file.json> --disclosure cited --study <number> [--passage <id> --test <type>]
+                                    Offline. List available passages or check one against the recorded visits.
   sbl evidence-mcp <file.json>     Local read-only MCP over stdio for a single study or private case.
-  For online studies and cases, findings and evidence-mcp also accept:
+    --disclosure references         MCP only. Share passage IDs and test types. Open findings yourself with check.
+  For online studies and cases, findings, check and evidence-mcp also accept
     --disclosure reduced|cited      Counts by default. Cited includes site names and statements. Clients may share data.
     --trusted-key <file.json>       Require every study signed by this scanner key.
     --checkpoint <hex>              Require an exact current private case checkpoint.
@@ -235,6 +238,7 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   if (command === "journey") return withVisitSignals(err, async signal =>
     (await import("./journey")).journeyCommand(rest, out, err, signal));
   if (command === "findings") return (await import("./journey")).findingsCommand(rest, out, err);
+  if (command === "check") return (await import("./private-mcp")).checkCommand(rest, out, err);
   if (command === "evidence-mcp") return (await import("./private-mcp")).privateMcpCommand(rest, err);
   if (command === "record") return withVisitSignals(err, async signal =>
     (await import("./record")).recordCommand(rest, deps, out, err, signal));

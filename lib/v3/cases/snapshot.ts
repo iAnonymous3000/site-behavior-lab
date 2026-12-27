@@ -1,10 +1,12 @@
 /** Text is supplied separately by the investigator. Only normalized
  * text and paragraph digests can be checked against the original.
- * Never send this text to a parser, an export or an external service. */
+ * Only plain text is compared locally. Never render it as markup or send it to a service. */
 import { sha256BytesHex } from "../../sha256";
 import { check } from "../journey/shape";
 import type { Bundle } from "../online/evidence";
-import { normalizeNotice, statedDate } from "../online/notice";
+import { partyKey } from "../../domain-utils";
+import type { Claim } from "../online/claim-check";
+import { inspectNotice, normalizeNotice, statedDate } from "../online/notice";
 
 const utf8 = new TextEncoder();
 export const bytesHash = (raw: string) => sha256BytesHex(utf8.encode(raw));
@@ -41,4 +43,37 @@ export function snapshotReview(bundle: Bundle, document: number, raw: string) {
     match === "passage" ? "Only specific passage digests match. The rest of this copy is unverified." :
     "No digest match. Preserve this as a separate copy. It cannot establish what the scanner saw.";
   return { path: item.path, match, explanation, context: context.map(c => c.statement.kind), clauses: clauses.map(c => c.kind), stated: statedDate(normalized), sha256 };
+}
+
+/** Additional, local-only veto. A supplied text can never unlock a
+ * comparison the recorded evidence withheld. Never pass the text or new
+ * matches back to the caller or the tool projection. */
+export function checkCopy(bundle: Bundle, document: number, raw: string, claims: Claim[]) {
+  const review = snapshotReview(bundle, document, raw);
+  const selected = bundle.evidence.discovery[document - 1].visit;
+  const source = selected.notice!;
+  const path = "/evidence/discovery/" + (document - 1) + "/visit/notice";
+  const normalized = normalizeNotice(raw);
+  const lines = normalized.split("\n");
+  // Recompute qualifiers on a detached detail. inspectNotice updates
+  // capture metadata. Mutating the imported evidence would break its seal.
+  const reread = review.match === "normalized" && selected.detail ? inspectNotice(raw, false, true, {
+    domain: partyKey(new URL(bundle.evidence.origin).hostname), blocks: [], detail: structuredClone(selected.detail),
+    scope: true, current: true, passageTests: true
+  }) : null;
+  const verified = claims.flatMap(claim => {
+    const d = claim.document;
+    check(claim.evidenceSha256 === bundle.sha256 && d.pointer === path && d.id === "D" + document &&
+      d.normalizedSha256 === source.sha256);
+    if (claim.test === "scope" || !reread || reread.scope || !d.passage.sha256) return [];
+    const i = source.statements.findIndex(a => a.kind === claim.kind && a.quote === claim.quote);
+    check(i >= 0 && claim.pointer === path + "/statements/" + i && claim.id === "statement-D" + document + "." + (i + 1));
+    const block = lines.filter(line => line.includes(claim.quote));
+    if (block.length !== 1 || block[0].split(claim.quote).length !== 2 ||
+        bytesHash(block[0]) !== d.passage.sha256 || d.context.sha256 !== d.passage.sha256 ||
+        !selected.detail?.clauses.some(c => c.kind === claim.kind && c.sha256 === d.passage.sha256) ||
+        !reread.statements.some(a => a.kind === claim.kind && a.quote === claim.quote)) return [];
+    return [claim.id];
+  });
+  return { match: review.match, explanation: review.explanation, verified };
 }

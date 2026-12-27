@@ -73,7 +73,7 @@ export function controlled(series, output) {
     return context;
   }
   function finish(data, raw, chromium, method = "lab") {
-    const results = scoreReceiver(plan, receipts, joins, data);
+    const results = scoreReceiver(plan, receipts, joins, data, JSON.parse(raw));
     const outcome = { ...inputs, method, chromium, elapsedMs: Math.round(performance.now() - start),
       sha256: digest(raw), invalid, receipts, joins, data, results, totals: totalsByQuestion(results) };
     writeFileSync(file, JSON.stringify(outcome, null, 2) + "\n", { flag: "wx", mode: 0o600 });

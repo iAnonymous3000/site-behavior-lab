@@ -7,7 +7,7 @@ import { challengeRequired } from "./static-smoke-checks.mjs";
 // The static browser test exercises both a refused entry and a synthetic
 // two-page study. The separate loopback rehearsal also measures real visits.
 function stopped(intent) {
-  assert.equal(intent.version, "sbl-online/9");
+  assert.equal(intent.version, "sbl-online/10");
   const visit = {
     detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
@@ -374,6 +374,10 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     const requests = [];
     context.on("request", r => requests.push(r.resourceType()));
     await context.setOffline(true);
+    if (evidence) {
+      await checkPassage({ page, evidence, open, width, save, button, accessibility });
+      await button("Clear all").click();
+    }
     await open(data);
     await report.waitFor();
     await page.getByText(/Imported evidence/).first().waitFor();
@@ -536,4 +540,75 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     continueRequest();
     await context.close();
   }
+}
+
+// Derive a new unsigned fixture, never change the recorded v7 file. Match
+// the actual entry document in both page orders, including the third pair.
+export function passageFixture(evidence) {
+  const file = structuredClone(evidence);
+  const hash = text => createHash("sha256").update(text).digest("hex");
+  file.intent.version = "sbl-online/10";
+  const doc = file.discovery[1].visit;
+  const q = doc.notice.statements[0];
+  q.quote = q.quote.replace("on the website.", "on the site.");
+  assert.ok(q.quote.endsWith("on the site."));
+  doc.notice.sha256 = doc.detail.clauses[0].sha256 = hash(q.quote);
+  for (const { visits, variant } of file.profiles) {
+    if (variant !== "default" && variant !== "dnt") continue;
+    const v = visits.find(v => v.document === "entry");
+    v.detail.review.flows.push({
+      site: "googletagmanager.com", position: ++v.observed.requestsSeen, script: true, route: "google-ads-tag",
+      status: 200, method: "GET", started: 200, pageMatch: false, setsAnalytics: false, fields: []
+    });
+  }
+  return { evidence: file, sha256: hash(canonicalJsonV3(file)) };
+}
+
+async function checkPassage({ page, evidence, open, width, save, button, accessibility }) {
+  const zoom = page.viewportSize();
+  const file = passageFixture(evidence);
+  await open(Buffer.from(JSON.stringify(file)));
+  await button("Site statements").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "site-statements");
+  const article = page.locator('[id="passage-D2.1"]');
+  const status = article.getByRole("status");
+  await article.getByText("Matching browser observation", { exact: true }).waitFor();
+  await article.getByText("Inspect the supporting row", { exact: true }).press("Enter");
+  const direct = article.getByRole("region", { name: "Supporting row for statement-D2.1" });
+  assert.equal(JSON.parse(await direct.innerText()).route, "google-ads-tag");
+  await article.getByText("/evidence/profiles/2/visits/0/detail/review/flows/0", { exact: true }).first().waitFor();
+  await article.getByText("Review or challenge this comparison", { exact: true }).press("Enter");
+  const reason = article.getByLabel("Reason to withhold this reading");
+  // A single arrow can open a native menu without committing a choice.
+  await reason.focus();
+  await page.keyboard.type("Another");
+  assert.equal(await reason.inputValue(), "scope");
+  assert.match(await status.innerText(), /Inconclusive.*questioned/);
+  await reason.selectOption("");
+  assert.match(await status.innerText(), /Matching browser/);
+  const copy = page.getByLabel("Policy text", { exact: true });
+  await page.getByText("Check a policy copy against the recorded text", { exact: true }).press("Enter");
+  await copy.fill(file.evidence.discovery[1].visit.notice.statements[0].quote);
+  await button("Check text").press("Enter");
+  await page.getByText(/Verified passage anchors · statement-D2.1/).waitFor();
+  await copy.fill("withheld-private-fixture");
+  await button("Check text").press("Enter");
+  assert.match(await status.innerText(), /Inconclusive.*supplied copy/);
+  for (const w of [1280, 320]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    await width();
+    await accessibility(page, "offline passage review at " + w + "px");
+  }
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await copy.isVisible(), false);
+  assert.ok(await status.isVisible());
+  await page.emulateMedia({ media: "screen" });
+  const exported = (await save("Save report")).toString();
+  assert.doesNotMatch(exported, /withheld-private-fixture/);
+  assert.match(exported, /Matching browser observation/);
+  assert.deepEqual(JSON.parse((await save("Save evidence JSON")).toString()), file);
+  await button("Clear copy and result").press("Enter");
+  assert.equal(await copy.inputValue(), "");
+  assert.match(await status.innerText(), /Matching browser/);
+  await page.setViewportSize(zoom);
 }

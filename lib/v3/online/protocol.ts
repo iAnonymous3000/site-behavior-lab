@@ -15,8 +15,7 @@ export const SEVENTH_VERSION = "sbl-online/7";
 export const EIGHTH_VERSION = "sbl-online/8";
 export const NINTH_VERSION = "sbl-online/9";
 export const TENTH_VERSION = "sbl-online/10";
-// Deploy readers and receipt verification before enabling new submissions.
-export const ONLINE_VERSION = NINTH_VERSION;
+export const ONLINE_VERSION = TENTH_VERSION;
 export const hasPassageTests = (version?: string) => version === TENTH_VERSION;
 export const hasNoticeScope = (version?: string) => version === NINTH_VERSION || hasPassageTests(version);
 export const hasContextRequests = (version?: string) => version === EIGHTH_VERSION || hasNoticeScope(version);
@@ -88,11 +87,6 @@ export function readIntent(input: unknown): Intent {
   check(!intent.choices || intent.origin.startsWith("https://"));
   return intent;
 }
-export function submission(input: unknown) {
-  const intent = readIntent(input);
-  check(!hasPassageTests(intent.version) || hasPassageTests(ONLINE_VERSION));
-  return intent;
-}
 export const requiresUS = (intent: Intent) => "requireUS" in intent && intent.requireUS === true;
 export const repeats = (intent: Intent) => intent.version !== LEGACY_VERSION && intent.repeat;
 
@@ -102,7 +96,7 @@ export function parseInvestigation(body: string) {
     check(value && typeof value === "object" && !Array.isArray(value));
     const { turnstileToken = "", ...rest } = value as Record<string, unknown>;
     check(typeof turnstileToken === "string" && turnstileToken.length <= 2048);
-    const intent = submission(rest);
+    const intent = readIntent(rest);
     return { ok: true, intent, raw: { ...intent, turnstileToken } } as const;
   } catch {
     return {

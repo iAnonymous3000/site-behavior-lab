@@ -3,6 +3,9 @@
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { DESTINATION_COUNTS } from "@/lib/v3/online/visit-windows";
+import { claimChecks } from "@/lib/v3/online/claim-check";
+import { CompareCopy, PassageReview, type CopyCheck } from "./passage-review";
 import { noticeWarning } from "@/lib/v3/online/notice";
 import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
@@ -150,15 +153,20 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
 
 function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle; show: Show }) {
   const { source, study: { notice } } = report;
+  const checks = useMemo(() => claimChecks(bundle, report), [bundle, report]);
+  const [copy, change] = useState<CopyCheck | null>(null);
+  const byId = new Map(checks.map(item => [item.id, item]));
   return <section>
     <h3 id="site-statements" tabIndex={-1}>Statements and discovery</h3>
     {notice.status !== "single" && <div className={s.notice}>
       <p>{notice.reason}</p>
       <Pointers items={notice.samples.map(ref)} show={show} />
     </div>}
+    <CompareCopy bundle={bundle} checks={checks} copy={copy} change={change} />
     {source.statements.map(d => <article id={"passage-" + d.id} tabIndex={-1} className={c.quote} key={d.id}>
       <strong>{d.id} · {d.task}</strong>
       <blockquote>{d.quote}</blockquote>
+      <PassageReview item={byId.get("statement-" + d.id)!} bundle={bundle} copy={copy} />
       <p>{d.review && <strong>Review in context. </strong>}{d.answer}</p>
       <p className={s.muted}>{d.limit}</p>
       <p><strong>Follow up</strong> · {d.next}</p>
@@ -179,7 +187,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
       {source.withheld.map(d => <article key={d.id} className={c.quote}>
         <strong>{d.id} · Check the scope</strong>
         <blockquote>{d.statement.quote}</blockquote>
-        <p>{d.reasonText}</p>
+        <PassageReview item={byId.get("scope-" + d.id)!} bundle={bundle} copy={copy} />
         <p><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi>{d.passage.block && " · Text block " + d.passage.block}
           {d.context.block !== d.passage.block && " · Check block " + d.context.block + " as well"}</p>
         <details><summary>Verify against a saved copy</summary>
@@ -464,12 +472,18 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       </div>)}
       <details><summary>Inspect each page, time window and outside response</summary>
         {report.visitor.windows.map((row, i) => <div className={c.finding} key={i}>
-          <h4>{row.question}</h4><p>{row.answer}</p><Pointers items={row.refs} show={show} />
+          <h4>{row.question}</h4><p>{row.answer}</p>
+          {!!row.outside.details.length && <details>
+            <summary>Compare destination counts · {row.outside.details.length}</summary>
+            <p>{DESTINATION_COUNTS}</p>
+            <ul>{row.outside.details.map(d => <li key={d.site}><bdi>{d.detail}</bdi></li>)}</ul>
+          </details>}
+          <Pointers items={row.refs} show={show} />
         </div>)}
       </details>
       <p>{report.visitor.next}</p><p className={s.muted}>Interpretation · {report.visitor.reader}</p>
     </section>}
-    <Documents report={report} bundle={bundle} show={show} />
+    <Documents key={bundle.sha256} report={report} bundle={bundle} show={show} />
     <Sequence report={report} show={show} />
     {report.matrix.length > 0 && <Conditions report={report} show={show} />}
     <section>

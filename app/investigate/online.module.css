@@ -182,3 +182,32 @@ div.result { border-top: 0; padding-top: 0; }
 .report .answer { border-top: 1px solid var(--a-edge); margin: 0; padding-block: .4rem; }
 .report .answer > summary { font-weight: 600; }
 .report .answer[open] { padding-bottom: .9rem; }
+
+.assessment, .copyCheck {
+  padding: 1rem;
+  margin-block: 1rem;
+  background: var(--a-bench);
+  overflow-wrap: anywhere;
+}
+.assessment label, .copyCheck label { display: grid; gap: .4rem; margin-block: .75rem; }
+.assessment select, .copyCheck select, .copyCheck textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 62ch;
+  min-height: 44px;
+  font: inherit;
+}
+.copyCheck textarea {
+  background: var(--a-paper);
+  color: var(--a-carbon);
+  border: 1px solid var(--a-edge);
+  border-radius: .25rem;
+  padding: .75rem;
+  resize: vertical;
+}
+.assessment pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
+@media print {
+  .copyCheck, .assessment select, .assessment label { display: none; }
+  .assessment { break-inside: avoid; }
+}

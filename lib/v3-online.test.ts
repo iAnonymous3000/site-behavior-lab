@@ -48,7 +48,7 @@ import { studyAssets } from "./v3/mozilla-study";
 import { PublicScanError } from "./public-errors";
 import { checkExit, LocationUnavailable } from "./v3/online/check-exit";
 import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableExit } from "./v3/online/location";
-import { ISSUER_FRAME_BYTES, LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
+import { hasLocation, hasReview, signedVersions, ISSUER_FRAME_BYTES, LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
 import { schedule } from "./v3/online/schedule";
@@ -75,7 +75,7 @@ test("online admission is a closed domain-only protocol, separate from ordinary 
     { origin: "http://example.org" }, { repeat: undefined }, { scheduled: ["custom"] }]) {
     assert.equal(parseInvestigation(JSON.stringify({ ...live, ...change })).ok, false);
   }
-  for (const extra of [{ authorized: false }, { markers: 0 }, { choices: null }, { requestId: "abc" }, { version: "sbl-online/10" },
+  for (const extra of [{ authorized: false }, { markers: 0 }, { choices: null }, { requestId: "abc" }, { version: "sbl-online/11" },
   { origin: "https://example.org/" }, { visibility: "public" }, { settings: {} }, { url: "https://example.org" }, { script: "open" },
   { turnstileToken: "t".repeat(2049) }, { selector: "body" }, { steps: [] }, { headers: {} }]) {
     assert.equal(parseInvestigation(JSON.stringify({ ...intent, ...extra })).ok, false);
@@ -2593,6 +2593,9 @@ test("investigation refusals show only bounded retry delays and never resubmit",
   await assert.rejects(start(), /busy.*visits may already have run.*Try again later/);
   for (wait of ["0", "86401", "30.1", "+2", "internal refusal"]) await assert.rejects(start(), /Try again later\.$/);
   assert.equal(requests, 8);
+  status = 400;
+  await assert.rejects(start(), /did not accept this plan.*domain and permissions.*different versions.*verify again/);
+  assert.equal(requests, 9, "never downgrade or retry a refused plan");
 });
 
 test("online observations flag a robot check even on HTTP success", async () => {
@@ -3256,4 +3259,48 @@ test("outside domains retain a citation on every page under GPC without leaking 
   }
   const reduced = portable([{ bundle }], "reduced");
   assert.doesNotMatch(JSON.stringify(reduced) + portableMarkdown(reduced), /example\.(?:net|com|org)|\/info/);
+});
+
+test("each study version reopens through both case formats with original bytes, briefs and applicable signatures", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "study-versions-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, "evidence.json"), pin = join(folder, "public.json");
+  const versions = [LEGACY_VERSION, ...signedVersions] as const;
+  assert.deepEqual(versions, Array.from({ length: 10 }, (_, i) => "sbl-online/" + (i + 1)));
+  for (const version of versions) {
+    const file = measured();
+    let raw: string;
+    if (version === LEGACY_VERSION) raw = JSON.stringify(seal(file));
+    else {
+      asCurrent(file);
+      file.intent = { ...intent, version, repeat: false };
+      if (!hasLocation(version)) {
+        delete file.location;
+        for (const v of [...file.discovery.map(d => d.visit), ...file.profiles.flatMap(p => p.visits)]) {
+          if (hasReview(version)) delete v.detail!.review!.contexts;
+          else delete v.detail!.review;
+        }
+      }
+      const { trusted, bundle } = issued(file);
+      raw = JSON.stringify(bundle);
+      writeFileSync(path, raw);
+      writeFileSync(pin, JSON.stringify(trusted));
+      const result = spawnSync(process.execPath, ["scripts/verify-investigation-receipt.mjs", path, pin], { encoding: "utf8" });
+      assert.equal(result.status, 0, version + " · " + result.stderr);
+      assert.equal(JSON.parse(result.stdout).keySha256, trusted.sha256);
+    }
+    const imported = await openDownload(raw);
+    assert.equal(imported.evidence.intent.version, version);
+    const { updated, body } = makeBrief(await addStudy(null, raw), 0);
+    const newer = acceptTransfer(updated, 0, "investigator", "custodian", updated.checkpoint, "Controlled transfer");
+    for (const [i, book] of [updated, newer].entries()) {
+      const bytes = encodeCase(book);
+      assert.equal(JSON.parse(bytes).schema, "sbl-case/" + (i + 1));
+      const restored = await openCase(bytes);
+      assert.equal(encodeCase(restored), bytes);
+      assert.equal(restored.studies[0].raw, raw);
+      assert.equal(restored.studies[0].bundle.sha256, imported.sha256);
+      assert.equal(makeBrief(restored, 0).body, body);
+    }
+  }
 });

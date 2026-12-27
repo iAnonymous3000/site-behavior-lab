@@ -1870,11 +1870,6 @@ test("signed investigations check Worker and scanner builds before taking a slot
     body: JSON.stringify({ ...fixtureIntent, version, repeat: false })
   }));
   for (const version of signedVersions) {
-    if (version === "sbl-online/10" && String(ONLINE_VERSION) !== version) {
-      assert.equal((await post(version, commit)).status, 400);
-      assert.deepEqual(calls, []);
-      continue;
-    }
     for (const revision of [undefined, "2".repeat(40), commit + ", " + commit]) {
       const response = await post(version, revision);
       assert.equal(response.status, 503);

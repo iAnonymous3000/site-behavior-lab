@@ -25,10 +25,10 @@ function control() {
     if (s.failure) events.push({ id: ++id, kind: "failed", status: 503 });
     server.unshift({ ticket: links[i].ticket, gpc: s.gpc, dnt: s.dnt, events });
     browser.push({ key: s.key, gpc: s.gpc, dnt: s.dnt, usable: true, recognized: true,
-      pointers: ["/evidence/discovery/0/visit/observed/requests/1"], blockedAttempts: 1, failures: +s.failure,
+      pointers: Array.from({ length: s.views }, (_, j) => "/visits/" + i + "/rows/" + j), blockedAttempts: 1, failures: +s.failure,
       replies: { view: s.views, scroll: 1, outside: +s.outside, worker: +s.worker, frame: 0, blocked: 0, failed: 0, cache: 0 } });
   }
-  return { server, browser, links, score: () => scoreReceiver(plan, server, links, browser) };
+  return { plan, server, browser, links, score: () => scoreReceiver(plan, server, links, browser) };
 }
 
 test("a generated plan is reproducible and server tickets join independently of receipt order", () => {
@@ -51,6 +51,7 @@ test("the scorer distinguishes dropped, duplicated, failed, mislabelled and unsu
     ["missing worker route", c => c.browser[0].replies.worker--],
     ["missing planned slot", c => { c.browser[0].usable = false; c.browser.shift(); }],
     ["missing or uncited answer", c => { c.browser[0].pointers = []; }],
+    ["missing or uncited answer", c => { c.browser[0].pointers[0] = "/visits/1/rows/0"; }],
     ["unbound visit", c => { c.links[0].ticket = "never-issued"; }],
     ["invalid receiver identity or limit", c => { c.server.at(-1)!.events[1].id = c.server.at(-1)!.events[0].id; }]
   ];
@@ -144,4 +145,31 @@ test("published browser and Lab control rows replay with both signs and the rese
     assert.deepEqual(run.exceptions, []);
     assert.deepEqual([run.positive, run.zero], series === "development" ? [53, 55] : [70, 38]);
   }
+});
+
+test("a correctly shaped reference to a different event or response fails with the full record", () => {
+  const { plan, browser, server, links } = control();
+  const visits = plan.slots.map(s => ({ key: s.key, rows: [
+    ...Array.from({ length: s.views }, () => ({ kind: "view", status: 204 })),
+    { kind: "scroll", status: 204 }
+  ] }));
+  const grade = () => scoreReceiver(plan, server, links, browser, { visits })
+    .find(r => r.key === "discovery" && r.question === "reader")!.result;
+  assert.equal(grade(), "correct");
+  visits[0].rows[0].status = 503;
+  assert.equal(grade(), "unsupported");
+  visits[0].rows[0].status = 204;
+  browser[0].pointers[0] = "/visits/0/rows/" + plan.slots[0].views;
+  assert.equal(grade(), "unsupported");
+  browser[0].pointers[0] = "/visits/0/rows/0";
+  const record = (n: number) => ({ observed: { requests: Array.from({ length: n },
+    () => ({ kind: "ga4", events: ["page_view"], status: 204, delivery: "response" })) } });
+  const page = record(plan.slots[0].views);
+  const evidence = { discovery: [{ visit: page }], profiles: [] };
+  browser[0].pointers = page.observed.requests.map((_, i) => "/evidence/discovery/0/visit/observed/requests/" + i);
+  const lab = () => scoreReceiver(plan, server, links, browser, { evidence })
+    .find(r => r.key === "discovery" && r.question === "reader")!.result;
+  assert.equal(lab(), "correct");
+  page.observed.requests[0].events = ["scroll"];
+  assert.equal(lab(), "unsupported");
 });

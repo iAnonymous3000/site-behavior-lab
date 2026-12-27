@@ -21,7 +21,7 @@ import type { Controls } from "./controls";
 import { linkedKinds, chooseDocument, directoryNotice, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, ISSUER_FRAME_BYTES, hasReview, LEGACY_VERSION, hasLocation, submission, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, ISSUER_FRAME_BYTES, hasReview, LEGACY_VERSION, hasLocation, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
 import { repeats } from "./protocol";
 import { schedule, usable, type Trial } from "./schedule";
@@ -39,7 +39,7 @@ type Driver = {
 /** Separate browser orchestration from launch so tests can attach the same
  * observer to a controlled receiver without opening any public sockets. */
 export async function conduct(input: Intent, driver: Driver, signal: AbortSignal, progress: Update, recordVisit?: Result) {
-  const intent = submission(input);
+  const intent = readIntent(input);
   const detailed = intent.version !== LEGACY_VERSION;
   const reviewed = hasReview(intent.version);
   const extended = hasLocation(intent.version);
@@ -209,7 +209,7 @@ export function visitLimits(proxy: Pick<PublicScanProxy, "getDiagnostics">) {
 }
 
 export async function investigate(input: Intent, parent: AbortSignal, progress: Update, recordVisit: Result) {
-  const intent = submission(input);
+  const intent = readIntent(input);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(RUN_MS)]);
   signal.throwIfAborted();
   const endLocationCheck = await checkExit(intent, signal, process.env, parent);
