@@ -106,3 +106,25 @@ test("the date veto identifies the date block and uses the study day", () => {
   assert.equal(notice("Effective 2020-02-31").scope?.block, 2);
   assert.equal(notice("Effective next spring\n\nUpdated 2020-01-01").scope?.block, 2);
 });
+
+test("a future date in the same paragraph cannot unlock a comparison or an extra signal round", () => {
+  const control = policyFile("Privacy policy\n\n" + title + " We use effective tools to count visits.");
+  assert.equal(control.discovery[1].visit.notice!.statements[0]?.kind, "ga-field");
+  const dates = [...limits.slice(10, 20), "Effective 2035-01-01.", "This notice is effective as of January 1, 2035."];
+  for (const wording of dates) {
+    for (const middle of ["", filler.join(" ")]) {
+      for (const quote of [title, expiry, adsPromise]) {
+        const body = [quote, middle, wording].filter(Boolean).join(" ");
+        const text = "Privacy policy\n\n" + body;
+        const recorded = policyFile(text, null, ELEVENTH_VERSION, "2026-12-27T00:00:00.000Z");
+        const n = recorded.discovery[1].visit.notice!;
+        assert.equal(n.scope?.block, 2, body);
+        assert.equal(n.statements.length, 0, body);
+        assert.equal(recorded.profiles.some(p => p.round === 3), false, body);
+        const saved = substitute(original, text);
+        const checks = claimChecks(saved, analyze(saved));
+        assert.deepEqual(checkCopy(saved, 2, text, checks).verified, [], body);
+      }
+    }
+  }
+});

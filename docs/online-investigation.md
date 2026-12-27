@@ -330,6 +330,8 @@ has its own version. The two formats answer different questions.
 - A menu heading or a statement about an ad placed on another website
   need not disqualify an entire notice. The planner checks additional
   wording about apps, audiences, replaced policies and future dates.
+  An inline date label can pause a comparison even when it cannot
+  establish the document date. Check the date on the original notice.
   These hints can change the recorded passages and which follow-up fits.
   They cannot confirm that the notice applies. Compare the actual
   schedule and gaps before comparing outcomes across versions.

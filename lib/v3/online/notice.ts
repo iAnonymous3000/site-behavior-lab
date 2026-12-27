@@ -180,7 +180,12 @@ function reviewQualifier(line: string, date: ReturnType<typeof statedDate>, day:
   if (existing) return existing;
   if (/^menu\s*[:.]?$/i.test(line)) return null;
   if (/\b(?:this (?:notice|policy|version) (?:was replaced|expired|was in effect until)|kept for historical reference|a newer version of this (?:notice|policy))\b/i.test(line)) return "example";
-  if ((/^(?:last )?(?:updated|effective)\b/i.test(line) && (!date || date.day > day || !statedDate(line))) ||
+  // Paragraph breaks can disappear during rendering or copying. Inline
+  // date labels still matter, even when they cannot serve as a unique
+  // document date. Require a date-like value after inline wording.
+  const dateLabel = /^(?:last )?(?:updated|effective)\b/i.test(line) ||
+    /\b(?:effective|last updated)(?: (?:as of|on|date|from|until))?[: ]+(?:[a-z]{3,9}\.? )?\d{1,4}\b/i.test(line);
+  if ((dateLabel && (!date || date.day > day || !statedDate(line))) ||
       /\b(?:this (?:notice|policy) (?:takes effect|becomes effective|will be effective)|in force from)\b/i.test(line)) return "exception";
   const subject = /\b(?:this (?:notice|policy|section)|these terms)\b/i;
   if (/\b(?:our|this|the) website has a separate (?:privacy )?(?:notice|policy)\b/i.test(line)) return "exception";
