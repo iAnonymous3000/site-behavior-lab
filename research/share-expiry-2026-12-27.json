@@ -1,0 +1,208 @@
+{
+  "runtimeRevision": "7b36486062c73cc415215d0d1c64d7b52fd9be7f",
+  "scriptSha256": "816d16a153c921bd94fc221a7059a4de0007046d04230271627ab8c1af9bf58f",
+  "transport": "Cloudflare R2 object API. Operations relayed to the local exercise in order. Unsigned operator observation.",
+  "report": {
+    "schema": "sbl-share-exercise/1",
+    "storage": "r2",
+    "index": "local in-memory SQLite",
+    "scope": "Synthetic object prefix. Short real-time deadline. Local reader and explicit cleanup. Two PDF markers.",
+    "prefixSha256": "682df50ad15183107c2cf8d4342a8f7e73d7bb78ef4b52159b728f902faa77c9",
+    "reportSha256": "bbd5d0d462fab3ef55367e3287ec3ed728ad8827152eb64fb1bac1a0bd205575",
+    "leaseSha256": "11aab028cd73a754e882edcbed6fc140ce9f8406301490009ab04e81e4c4bd23",
+    "started": "2026-12-27T18:49:52.648Z",
+    "expiresAt": "2026-12-27T18:52:02.648Z",
+    "liveRead": "2026-12-27T18:50:29.876Z",
+    "withheldAt": "2026-12-27T18:52:02.650Z",
+    "beforePrune": "2026-12-27T18:52:23.263Z",
+    "verifiedEmpty": "2026-12-27T18:53:04.924Z",
+    "liveReaders": 2,
+    "expiredReadersWithheld": 2,
+    "objectsBeforeCleanup": 4,
+    "objectsAfterCleanup": 0,
+    "redacted": true,
+    "cacheControl": "private, no-store"
+  },
+  "record": [
+    {
+      "serial": 1,
+      "op": "LIST",
+      "at": "2026-12-27T18:49:52.644Z",
+      "outcome": 0
+    },
+    {
+      "serial": 2,
+      "op": "PUT",
+      "at": "2026-12-27T18:49:56.205Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 3,
+      "op": "PUT",
+      "at": "2026-12-27T18:50:00.272Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 4,
+      "op": "PUT",
+      "at": "2026-12-27T18:50:04.154Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 5,
+      "op": "PUT",
+      "at": "2026-12-27T18:50:07.708Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 6,
+      "op": "PUT",
+      "at": "2026-12-27T18:50:10.744Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 7,
+      "op": "GET",
+      "at": "2026-12-27T18:50:14.179Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 8,
+      "op": "GET",
+      "at": "2026-12-27T18:50:16.941Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 9,
+      "op": "GET",
+      "at": "2026-12-27T18:50:20.004Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 10,
+      "op": "GET",
+      "at": "2026-12-27T18:50:22.568Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 11,
+      "op": "GET",
+      "at": "2026-12-27T18:50:25.891Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 12,
+      "op": "GET",
+      "at": "2026-12-27T18:50:29.874Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 13,
+      "op": "GET",
+      "at": "2026-12-27T18:52:09.035Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 14,
+      "op": "GET",
+      "at": "2026-12-27T18:52:11.788Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 15,
+      "op": "GET",
+      "at": "2026-12-27T18:52:14.648Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 16,
+      "op": "GET",
+      "at": "2026-12-27T18:52:17.569Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 17,
+      "op": "GET",
+      "at": "2026-12-27T18:52:20.398Z",
+      "outcome": "present"
+    },
+    {
+      "serial": 18,
+      "op": "LIST",
+      "at": "2026-12-27T18:52:23.263Z",
+      "outcome": 4
+    },
+    {
+      "serial": 19,
+      "op": "GET",
+      "at": "2026-12-27T18:52:28.426Z",
+      "outcome": "absent"
+    },
+    {
+      "serial": 20,
+      "op": "LIST",
+      "at": "2026-12-27T18:52:33.348Z",
+      "outcome": 2
+    },
+    {
+      "serial": 21,
+      "op": "DELETE",
+      "at": "2026-12-27T18:52:37.215Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 22,
+      "op": "DELETE",
+      "at": "2026-12-27T18:52:40.874Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 23,
+      "op": "DELETE",
+      "at": "2026-12-27T18:52:43.988Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 24,
+      "op": "DELETE",
+      "at": "2026-12-27T18:52:47.244Z",
+      "outcome": "success"
+    },
+    {
+      "serial": 25,
+      "op": "LIST",
+      "at": "2026-12-27T18:52:50.360Z",
+      "outcome": 0
+    },
+    {
+      "serial": 26,
+      "op": "GET",
+      "at": "2026-12-27T18:52:53.433Z",
+      "outcome": "absent"
+    },
+    {
+      "serial": 27,
+      "op": "GET",
+      "at": "2026-12-27T18:52:56.688Z",
+      "outcome": "absent"
+    },
+    {
+      "serial": 28,
+      "op": "GET",
+      "at": "2026-12-27T18:52:59.333Z",
+      "outcome": "absent"
+    },
+    {
+      "serial": 29,
+      "op": "GET",
+      "at": "2026-12-27T18:53:02.110Z",
+      "outcome": "absent"
+    },
+    {
+      "serial": 30,
+      "op": "LIST",
+      "at": "2026-12-27T18:53:04.923Z",
+      "outcome": 0
+    }
+  ]
+}

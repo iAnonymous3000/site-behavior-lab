@@ -924,3 +924,40 @@ To repeat the synthetic collection in the same environment, use the
 second script with `freeze`, `collect` and `score` as above. A rerun
 uses familiar cases. A new evaluation needs new questions and a new
 registration.
+
+### Visit-order sensitivity
+
+The [plan](visit-order-plan.md), [calculation](visit-order.ts) and
+[results](visit-order-2026-12-27.json) compare three schedules under
+the same six-profile design. These are hypothetical contrasts under
+specified traffic patterns. They do not measure the probability of a
+mistake on a real website.
+
+| Traffic pattern, no real effect | Fixed then reversed | Shuffled then reversed | Independently shuffled |
+| --- | ---: | ---: | ---: |
+| Burst resets each round | 68.06% | 23.14% | 7.89% |
+| Same reset with a confirming pair | 20.65% | 7.02% | 2.40% |
+| Continuous five-position burst, average over all phases | 0.87% | 3.29% | 3.59% |
+| Continuous two-position burst, average over both phases | 0.02% | 0.02% | 11.71% |
+
+The probability here is the chance of selecting at least one of the four
+quiet candidates while the default is active on both pages in both rounds.
+The confirmation row also requires the same direction in the fresh pair.
+The exact calculation covers all 720 orders per round. An independent
+test enumerates all 518,400 order pairs for a nonuniform example. The
+separate elapsed-time and coverage simulation pairs 32,768 generated
+sites per scenario across the schedules. A raw selection can precede the
+completeness veto. The JSON reports complete cases, attempted and
+over-budget confirmations, correct and wrong outputs, visits and time.
+
+Keep the current descriptive order. Both alternatives increase some
+continuous-cycle rates by over one percentage point. The original order
+also performs badly under particular patterns. Even the lowest confirmed
+reset rate exceeds the 2% unconditional ceiling. Every recommendation in
+these null patterns would be wrong. Neither more visits nor a change of
+order establishes causality.
+
+```sh
+node node_modules/typescript/bin/tsc -p research/v3-fieldwork --outDir .unit-test-dist
+node .unit-test-dist/research/v3-fieldwork/visit-order.js
+```

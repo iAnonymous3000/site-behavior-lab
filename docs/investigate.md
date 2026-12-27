@@ -55,6 +55,14 @@ and the local read-only connector. A case can be up to 51.5 MiB.
   key check, independent timestamp reference, correction or next review date.
   Tie the note to the selected study and relevant visit IDs. Time and role
   are self-reported. A reminder is a saved date, without scheduled activity.
+- For a policy comparison, keep the matching document and use
+  [Review or challenge this comparison](online-investigation.md#check-a-policy-passage).
+  An objection travels with the saved case. Confirming one statement
+  cannot apply it to other pages or studies.
+- **Check a passage you choose** lets you highlight text in the matched
+  copy and ask a supported question of the existing visits. This is a
+  private reading aid. No new visit runs. An unanswered question remains
+  unanswered even if the highlighted words sound conclusive.
 - **Add a later study** accepts up to three distinct originals in time order
   at the same final origin. Each new measurement requires permission. Pair
   only matched profiles with comparable settings, signed builds, browser,

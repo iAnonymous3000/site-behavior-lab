@@ -98,7 +98,7 @@ Use an exact pair from your file in the second command. For a case,
 select the study by its one-based number. An empty list means no check
 was available. It establishes nothing about what the site promised.
 
-`sbl-claim/1` binds each result to the study digest, protocol, document
+`sbl-claim/2` binds each result to the study digest, protocol, document
 path and normalized text digest, quotation, recorded passage and context
 anchors where available, and pointers into the original. Resolve pointers
 against the study envelope. The first direct observation points to the
@@ -108,16 +108,26 @@ slots, including failed and unavailable ones.
 
 | Status | Interpretation |
 |---|---|
-| `conditional-conflict` | A direct observation fits an exact prohibition under the named assumption. Check the scope, field and counterevidence. |
+| `scope-unchecked` | The recording may be relevant, but no current investigator decision confirms applicability. |
+| `conditional-conflict` | The investigator confirmed the scope and a direct observation fits an exact prohibition under the stated assumption. Review the counterevidence. |
 | `observed` | A related observation was recorded. Its meaning can remain open. |
 | `not-observed` | No qualifying response was recorded in the covered window. Check attempts and other pages. |
 | `inconclusive` | A condition, scope or required observation is uncertain. |
 | `not-tested` | The required trial was outside this study. |
 | `outside` | The question requires information such as operator records. |
 
-This is a reproducible reading of the selected evidence. Source identity,
-meaning and legal conclusions require separate review. User-supplied
-policy copies, challenges and private notes remain outside the checker.
+This reader also applies to earlier study files. Read `scope.state` and
+`scope.explanation` separately from `observation` and `quote`. A saved
+objection makes the comparison inconclusive. A newer saved copy can
+supersede a confirmation. The case log and the recorded role are unsigned.
+Keep a checkpoint independently. Neither a person’s confirmation nor
+a browser observation establishes a violation.
+
+The CLI and read-only agent tools accept only the recorded passage and
+test pair. They cannot supply text, confirm applicability or change a
+case. The historical `sbl-claim/1` evaluation path remains available
+only to reproduce the two frozen research exercises. Their original
+receipts describe the earlier checker.
 [Review the passage in the browser](online-investigation.md#check-a-policy-passage)
 to compare a copy and challenge an interpretation locally.
 
@@ -147,7 +157,7 @@ Regenerate from a checked original before relying on a copy.
    leading UTF-8 byte-order mark. A single leading mark is ignored when
    parsing the JSON value. `source.evidenceSha256`
    binds its canonical evidence. These are deliberately different hashes.
-3. Start with the six questions in a cited view. Join `statements[].id`
+3. Start with the questions in a cited view. Join `statements[].id`
    to `questions[].id`. Check whether a document was identified, the
    recorded section, stated date, exact quote, alternative explanation and
    the slots for each experiment. `review` flags a reason to investigate.
@@ -348,6 +358,17 @@ edition when adding entries.
   checkpoint still covers its prefix. The latest checkpoint covers all
   prior entries. A standalone transfer note or timestamp reference in
   version 1 remains a self-reported note.
+- The first scope decision or private selection upgrades the log to
+  `sbl-case/3`. Existing checkpoints still verify their prefixes.
+  A confirmation binds one statement to the study and latest matching
+  document. An objection can be recorded without a matching copy.
+  The cited report carries the decision and a fixed reason. The case
+  retains the underlying text. Save and recheck the case after changes.
+- **Check a passage you choose** records the matched copy, selected range
+  in normalized UTF-16 text, digest, question and any chosen day limit.
+  The reader recomputes the result from the visits. This feature cannot
+  run a new visit, change a built-in assessment or export the selected
+  text through an agent. Treat the entire case file as sensitive.
 
 ## Request and check an independent timestamp
 

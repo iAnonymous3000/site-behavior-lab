@@ -101,6 +101,33 @@ Scripts grew by 295 encoded bytes on both pages. An early click still
 waited over two seconds. These controlled observations do not predict
 timing on a physical phone or in a deployed region.
 
+## Short expiry exercise
+
+Compile with the pinned toolchain. The local command uses a new temporary
+directory and no network. The second mode requires a deliberately configured
+R2 store and permission to list, read, write and delete synthetic objects.
+It performs real storage operations and can incur provider charges.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node scripts/rehearse-share-expiry.mjs --local
+# Only for an authorized, private R2 bucket
+node scripts/rehearse-share-expiry.mjs --r2
+```
+
+The [exercise](../scripts/rehearse-share-expiry.mjs) uses a random
+`health/retention-test/` subdirectory. It checks for an empty prefix and
+limits deletion to keys it attempted to create there. It uses an isolated
+SQLite index and a second empty index. R2 mode sets a two-minute deadline
+only on this synthetic record. Allow it to finish and check for a final
+empty listing. If interrupted, inspect only the test prefix before cleaning
+up the synthetic keys. Never use this command to expire an existing share.
+
+The [December observation](provider-review.md#synthetic-share-expiry-on-december-27-2026)
+used the same exercise with an API relay and a 130-second deadline.
+Public unlisted URLs, real document generation, scheduled cleanup and
+provider lifecycle rules require separate evidence.
+
 ## Storage and cleanup
 
 Keep the blob store private and serve links through the scanner. Do not

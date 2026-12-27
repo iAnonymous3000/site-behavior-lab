@@ -156,7 +156,8 @@ function ControlledChecks() {
       stayed on the test machine. The same page sent a title field and set a cookie in both studies.
       The final paragraph changes who the notice describes.</p>
     <p>Download one study. In <a href={sitePagesBasePath() + "/investigate/"}>Investigate</a>, choose <strong>Open report</strong>,
-      then <strong>Site statements</strong>. In the first study, look for two possible conflicts.
+      then <strong>Site statements</strong>. The first study shows <strong>Scope not checked</strong>.
+      Only an investigator can confirm that a passage applies, in a private case with a matching copy.
       Inspect the request for the page title and the lifetime of the cookie. The second notice describes
       a fictional service. Its text matches the recorded copy, but none of its four statements can be
       applied to this visit. Neither study can tell us how the operator uses identity data.</p>

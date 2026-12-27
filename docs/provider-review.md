@@ -217,6 +217,28 @@ not verify a migration or a later provider configuration. The
 [published sample](../public/v3/manifest.json) has a separate publication
 and removal process.
 
+### Synthetic share expiry on December 27, 2026
+
+The [operation record](../research/share-expiry-2026-12-27.json) is an
+unsigned observation. The report writer, two readers, an in-memory SQLite
+index and cleanup ran locally. The Cloudflare R2 object API handled the
+blob operations under a fresh isolated test prefix. The second reader had
+an empty index. We used an invented report and two short PDF cache markers.
+No website was scanned. The production retention setting stayed unchanged.
+
+With a 130-second deadline, both readers served the redacted report
+before expiry and withheld it after expiry. The report, completion
+record and two markers were still readable from storage at that point.
+An explicit cleanup pass deleted all four. Four subsequent reads reported
+missing keys and the final listing was empty.
+
+This checks that the application can stop serving data before storage
+cleanup. It does not measure the hosted scheduler, a real seven-day
+public link, CDN behavior, provider logs, backups or erasure of copies.
+The operation record contains no bucket names, object keys or contents.
+Use the [operator exercise](v3-share-retention.md#short-expiry-exercise)
+to repeat it.
+
 ### Logging
 
 At the morning review, the scanner had invocation logging and dashboard persistence on,

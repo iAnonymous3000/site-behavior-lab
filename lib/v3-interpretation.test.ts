@@ -11,7 +11,7 @@ import { inspectNotice } from "./v3/online/notice";
 import { supportingTitle } from "./v3/online/discovery";
 import { blankVisit } from "./v3/online/record";
 import { schedule } from "./v3/online/schedule";
-import { EIGHTH_VERSION } from "./v3/online/protocol";
+import { EIGHTH_VERSION, TENTH_VERSION } from "./v3/online/protocol";
 import { analyzePolicyTextV3 } from "./v3/probes/policy-probe";
 import { markdown } from "./v3/online/markdown";
 
@@ -398,10 +398,15 @@ test("a second vendor list limits a negative search without erasing a positive n
   const source = () => analyze(openBundle(JSON.stringify(seal(file)))).source;
   assert.deepEqual(source().unmatched, ["Microsoft Clarity"]);
   Object.assign(parent, { additionalLinks: ["vendors"], emptyPosts: [], contextExcess: 0, incompleteRoutes: false });
+  assert.throws(source);
+  parent.parameters = { rows: [], omitted: 0 };
   assert.deepEqual(source().unmatched, []);
   assert.match(source().services[0].answer, /more than one vendor list/);
   assert.ok(studyView(seal(file), "cited").questions.some(q => q.pointers.some(p => p.endsWith("/additionalLinks/0"))));
   list.notice = notice("We use Microsoft Clarity.");
+  assert.match(source().services[0].answer, /Name matched in a linked document.*other links/);
+  delete parent.parameters;
+  file.intent.version = TENTH_VERSION;
   assert.match(source().services[0].answer, /Name matched in a linked document.*other links/);
   file.intent.version = EIGHTH_VERSION;
   assert.throws(source);

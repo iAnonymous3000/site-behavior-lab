@@ -1,0 +1,868 @@
+{
+  "schema": "sbl-visit-order/1",
+  "seed": 391164495,
+  "orders": 720,
+  "fieldAccuracy": null,
+  "exact": [
+    {
+      "name": "constant",
+      "phases": 1,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.014220238,
+            "worst": 0.014220238
+          },
+          "confirmed": {
+            "mean": 0.000888765,
+            "worst": 0.000888765
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.014220238,
+            "worst": 0.014220238
+          },
+          "confirmed": {
+            "mean": 0.000888765,
+            "worst": 0.000888765
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.014220238,
+            "worst": 0.014220238
+          },
+          "confirmed": {
+            "mean": 0.000888765,
+            "worst": 0.000888765
+          }
+        }
+      ]
+    },
+    {
+      "name": "drift-reset",
+      "phases": 1,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.00230081,
+            "worst": 0.00230081
+          },
+          "confirmed": {
+            "mean": 0.000035766,
+            "worst": 0.000035766
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.004118005,
+            "worst": 0.004118005
+          },
+          "confirmed": {
+            "mean": 0.000064015,
+            "worst": 0.000064015
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.043779457,
+            "worst": 0.043779457
+          },
+          "confirmed": {
+            "mean": 0.000680559,
+            "worst": 0.000680559
+          }
+        }
+      ]
+    },
+    {
+      "name": "burst-reset",
+      "phases": 1,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.680555897,
+            "worst": 0.680555897
+          },
+          "confirmed": {
+            "mean": 0.206522173,
+            "worst": 0.206522173
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.231417155,
+            "worst": 0.231417155
+          },
+          "confirmed": {
+            "mean": 0.070226081,
+            "worst": 0.070226081
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.078917328,
+            "worst": 0.078917328
+          },
+          "confirmed": {
+            "mean": 0.023948331,
+            "worst": 0.023948331
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-2",
+      "phases": 2,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.000196121,
+            "worst": 0.000196121
+          },
+          "confirmed": {
+            "mean": 0.000059515,
+            "worst": 0.000059515
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.000196121,
+            "worst": 0.000196121
+          },
+          "confirmed": {
+            "mean": 0.000059515,
+            "worst": 0.000059515
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.117121209,
+            "worst": 0.117121209
+          },
+          "confirmed": {
+            "mean": 0.035541719,
+            "worst": 0.035541719
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-3",
+      "phases": 3,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.013907017,
+            "worst": 0.020493197
+          },
+          "confirmed": {
+            "mean": 0.002296095,
+            "worst": 0.006218886
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.085053757,
+            "worst": 0.231417155
+          },
+          "confirmed": {
+            "mean": 0.02469581,
+            "worst": 0.070226081
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.078917328,
+            "worst": 0.078917328
+          },
+          "confirmed": {
+            "mean": 0.016538646,
+            "worst": 0.023948331
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-4",
+      "phases": 4,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.010614454,
+            "worst": 0.020493197
+          },
+          "confirmed": {
+            "mean": 0.001726158,
+            "worst": 0.006218886
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.011352215,
+            "worst": 0.011352215
+          },
+          "confirmed": {
+            "mean": 0.001846136,
+            "worst": 0.003444955
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.047617182,
+            "worst": 0.047617182
+          },
+          "confirmed": {
+            "mean": 0.007743667,
+            "worst": 0.014449958
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-5",
+      "phases": 5,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.008723667,
+            "worst": 0.020493197
+          },
+          "confirmed": {
+            "mean": 0.000288893,
+            "worst": 0.00044646
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.032921345,
+            "worst": 0.124263494
+          },
+          "confirmed": {
+            "mean": 0.008214448,
+            "worst": 0.037709124
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.035882923,
+            "worst": 0.047617182
+          },
+          "confirmed": {
+            "mean": 0.003943269,
+            "worst": 0.008515141
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-6",
+      "phases": 6,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.00868444,
+            "worst": 0.024440199
+          },
+          "confirmed": {
+            "mean": 0.001371102,
+            "worst": 0.007416647
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.008819401,
+            "worst": 0.008819401
+          },
+          "confirmed": {
+            "mean": 0.001020206,
+            "worst": 0.002676344
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.028060083,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.00324592,
+            "worst": 0.008515141
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-7",
+      "phases": 7,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.007580259,
+            "worst": 0.024440199
+          },
+          "confirmed": {
+            "mean": 0.000235754,
+            "worst": 0.000532448
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.024271163,
+            "worst": 0.124263494
+          },
+          "confirmed": {
+            "mean": 0.000945526,
+            "worst": 0.002707175
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.021522494,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.000885644,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-8",
+      "phases": 8,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.006768107,
+            "worst": 0.024440199
+          },
+          "confirmed": {
+            "mean": 0.000209235,
+            "worst": 0.000532448
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.006998962,
+            "worst": 0.008819401
+          },
+          "confirmed": {
+            "mean": 0.000517143,
+            "worst": 0.001571479
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.016619303,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.000726729,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-9",
+      "phases": 9,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.006594913,
+            "worst": 0.026606317
+          },
+          "confirmed": {
+            "mean": 0.000198596,
+            "worst": 0.000579639
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.01921927,
+            "worst": 0.124263494
+          },
+          "confirmed": {
+            "mean": 0.000742853,
+            "worst": 0.002707175
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.012805709,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.000603129,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-10",
+      "phases": 10,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.005605521,
+            "worst": 0.024440199
+          },
+          "confirmed": {
+            "mean": 0.00017374,
+            "worst": 0.000532448
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.005906698,
+            "worst": 0.008819401
+          },
+          "confirmed": {
+            "mean": 0.000420414,
+            "worst": 0.001571479
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.009754834,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.000504249,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-11",
+      "phases": 11,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.068186085,
+            "worst": 0.741117308
+          },
+          "confirmed": {
+            "mean": 0.001532412,
+            "worst": 0.016145804
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.016004428,
+            "worst": 0.124263494
+          },
+          "confirmed": {
+            "mean": 0.00061388,
+            "worst": 0.002707175
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.007258664,
+            "worst": 0.028060083
+          },
+          "confirmed": {
+            "mean": 0.000423347,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    },
+    {
+      "name": "cycle-12",
+      "phases": 12,
+      "rates": [
+        {
+          "order": "fixed",
+          "raw": {
+            "mean": 0.005178522,
+            "worst": 0.026606317
+          },
+          "confirmed": {
+            "mean": 0.000757942,
+            "worst": 0.008073979
+          }
+        },
+        {
+          "order": "mirrored",
+          "raw": {
+            "mean": 0.005178522,
+            "worst": 0.005178522
+          },
+          "confirmed": {
+            "mean": 0.000355928,
+            "worst": 0.001571479
+          }
+        },
+        {
+          "order": "independent",
+          "raw": {
+            "mean": 0.005178522,
+            "worst": 0.005178522
+          },
+          "confirmed": {
+            "mean": 0.000355928,
+            "worst": 0.001571479
+          }
+        }
+      ]
+    }
+  ],
+  "simulated": [
+    {
+      "family": "active",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339418445
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339418445
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339418445
+        }
+      ]
+    },
+    {
+      "family": "silent",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339671931
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339671931
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 0,
+          "rejected": 0,
+          "raw": 0,
+          "correct": 0,
+          "wrong": 0,
+          "visits": 1277952,
+          "ms": 13339671931
+        }
+      ]
+    },
+    {
+      "family": "cycle-ms",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 1257,
+          "rejected": 0,
+          "raw": 1257,
+          "correct": 0,
+          "wrong": 76,
+          "visits": 1284128,
+          "ms": 13402491027
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 1142,
+          "rejected": 0,
+          "raw": 1142,
+          "correct": 0,
+          "wrong": 85,
+          "visits": 1283936,
+          "ms": 13401349498
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 921,
+          "rejected": 0,
+          "raw": 921,
+          "correct": 0,
+          "wrong": 94,
+          "visits": 1282900,
+          "ms": 13390963099
+        }
+      ]
+    },
+    {
+      "family": "drift-ms",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 212,
+          "rejected": 0,
+          "raw": 212,
+          "correct": 0,
+          "wrong": 10,
+          "visits": 1279186,
+          "ms": 13352284011
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 242,
+          "rejected": 0,
+          "raw": 242,
+          "correct": 0,
+          "wrong": 16,
+          "visits": 1279286,
+          "ms": 13353202397
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 312,
+          "rejected": 0,
+          "raw": 312,
+          "correct": 0,
+          "wrong": 24,
+          "visits": 1279676,
+          "ms": 13357256059
+        }
+      ]
+    },
+    {
+      "family": "incomplete",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 6749,
+          "attempts": 868,
+          "rejected": 0,
+          "raw": 868,
+          "correct": 0,
+          "wrong": 11,
+          "visits": 1282068,
+          "ms": 13381367259
+        },
+        {
+          "order": "mirrored",
+          "complete": 6653,
+          "attempts": 855,
+          "rejected": 0,
+          "raw": 855,
+          "correct": 0,
+          "wrong": 12,
+          "visits": 1282342,
+          "ms": 13384897541
+        },
+        {
+          "order": "independent",
+          "complete": 6611,
+          "attempts": 624,
+          "rejected": 0,
+          "raw": 624,
+          "correct": 0,
+          "wrong": 10,
+          "visits": 1281248,
+          "ms": 13373877714
+        }
+      ]
+    },
+    {
+      "family": "deadline",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 17852,
+          "attempts": 152,
+          "rejected": 118,
+          "raw": 270,
+          "correct": 0,
+          "wrong": 11,
+          "visits": 1217140,
+          "ms": 22269351808
+        },
+        {
+          "order": "mirrored",
+          "complete": 17852,
+          "attempts": 151,
+          "rejected": 208,
+          "raw": 359,
+          "correct": 0,
+          "wrong": 19,
+          "visits": 1207224,
+          "ms": 22270450158
+        },
+        {
+          "order": "independent",
+          "complete": 17852,
+          "attempts": 159,
+          "rejected": 265,
+          "raw": 424,
+          "correct": 0,
+          "wrong": 21,
+          "visits": 1207206,
+          "ms": 22271795093
+        }
+      ]
+    },
+    {
+      "family": "gpc",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1409024,
+          "ms": 14604390897
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1409024,
+          "ms": 14604390897
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1409024,
+          "ms": 14604390897
+        }
+      ]
+    },
+    {
+      "family": "refusal",
+      "cases": 32768,
+      "counts": [
+        {
+          "order": "fixed",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1474560,
+          "ms": 15410430133
+        },
+        {
+          "order": "mirrored",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1474560,
+          "ms": 15410430133
+        },
+        {
+          "order": "independent",
+          "complete": 32768,
+          "attempts": 32768,
+          "rejected": 0,
+          "raw": 32768,
+          "correct": 32768,
+          "wrong": 0,
+          "visits": 1474560,
+          "ms": 15410430133
+        }
+      ]
+    }
+  ]
+}

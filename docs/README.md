@@ -12,7 +12,7 @@ Check the [validation data](https://sitebehavior.org/agents/validation.json)
 for sample sizes, missing evidence and controlled results.
 For recent measurements, see [reading a v3.39 visit](limitations.md#reading-a-v339-visit),
 [the pixel reference](v3-pixel-reference.md) and
-[reading a version 10 study](online-investigation.md#reading-a-version-10-study).
+[online investigation versions](online-investigation.md#reading-a-version-11-study).
 Use [the local passage checker](private-evidence.md#check-one-statement) to trace a quoted promise to the evidence.
 
 The project release and the report format have separate versions. Release

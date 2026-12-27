@@ -54,7 +54,7 @@ Seeing the cookie in storage alone cannot answer that question.
 - **Limits beside the evidence.** A blocked page, incomplete capture,
   ambiguous choice or unreadable signal can prevent a comparison. The
   timeline retains available evidence even when a visit cannot contribute.
-- **Six questions.** Check the event, field categories, responding sites,
+- **Questions about the study.** Check the event, field categories, responding sites,
   statement, experiment and next investigation. Open the source visits to
   trace a specific response. A matched field class does not reveal its value.
 - **A portable result.** Save the Markdown report and the evidence JSON
@@ -87,7 +87,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted studies from `sbl-online/2` through `sbl-online/10` include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/11` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -320,10 +320,37 @@ A conflicting page label, changing exit or incomplete location evidence
 withholds the comparison. Earlier studies without these checks retain
 their page-label comparison and cannot establish a verified scanner region.
 
+## Reading a version 11 study
+
+`sbl-online/11` changes the measurements available to online investigations.
+The form can continue to request the previous version during rollout.
+Read the version inside each downloaded file. The single-page scanner
+has its own version. The two formats answer different questions.
+
+- A menu heading or a statement about an ad placed on another website
+  need not disqualify an entire notice. The planner checks additional
+  wording about apps, audiences, replaced policies and future dates.
+  These hints can change the recorded passages and which follow-up fits.
+  They cannot confirm that the notice applies. Compare the actual
+  schedule and gaps before comparing outcomes across versions.
+- **Request fields across vendors** shows selected query, body and
+  semicolon path parameter patterns even without a recognized service.
+  For example, a web address can match the tested page. A page-view
+  token can occur under an event key. An ID-like key might contain a
+  placeholder. The evidence keeps fixed labels, site, owner, method,
+  position and a 2xx status when available. It never saves the parameter
+  name or value here. A missing 2xx does not prove a request failed.
+- These rows can overlap route matches and destination counts. Never add
+  the totals together. The separate 48-row limit per visit prioritizes
+  specific matches, then responses. Each visit records the number omitted.
+  Partial reads, missed traffic, ambiguous fields and encoded bodies
+  limit interpretation. A missing section on an older visit is unknown.
+  This review adds no visits, cannot trigger a follow-up, and cannot
+  identify the operator or establish downstream use.
+
 ## Reading a version 10 study
 
-New plans use `sbl-online/10`. The reader and receipt verifier still
-accept earlier files. Version 10 recognizes a DNT clause ending in
+The reader and receipt verifier still accept `sbl-online/10` files. Version 10 recognizes a DNT clause ending in
 “on the site” as well as “on the website”. This can select a previously budgeted DNT follow-up or
 change which other comparison fits. It also recognizes a small set of
 exact sentences about GA4 events, page title or location parameters,
@@ -382,12 +409,22 @@ cannot. A version, region, translation or exception can change the
 meaning. A missing sentence can also mean the reader did not recognize
 the wording. Inspect the page and linked documents yourself.
 
-Use **Review or challenge this comparison** to mark a reading as
-inconclusive in this view. Changing or clearing the copy resets the
-copy check. Neither operation edits the study or its downloads. Keep
-your objection separately in a private case note. The
-[local checker](private-evidence.md#check-one-statement) reproduces the
-built-in reading without a browser or external service.
+The updated reader applies to older studies too. The quote and the
+browser observation are separate from **Scope not checked**. A matching
+copy confirms wording only. To record a decision, start a private case,
+open the report, check the complete text and choose **Keep this copy in
+the private case**. Use **Review or challenge this comparison** on the
+passage. Verify the issuer, date, audience, page and exceptions before
+confirming. A later saved copy requires a fresh decision. Unavailable
+or withheld evidence stays withheld.
+
+An objection pauses the interpretation in the report and cited copies.
+A temporary mismatch lasts until the pasted copy changes or is cleared.
+Use **Record objection** inside a case to keep the decision, then save
+the new case file and checkpoint. A new download cannot change a file
+already shared. The original study never changes. The
+[local checker](private-evidence.md#check-one-statement) can read a
+saved decision without a browser or external service.
 
 ## Reading a version 9 study
 
