@@ -104,14 +104,16 @@ export function PassageReview({ item, bundle, copy }: { item: Claim; bundle: Bun
     {item.test !== "scope" && <p><strong>What could change the reading</strong> · {item.counter}</p>}
     <details>
       <summary>Review or challenge this comparison</summary>
-      <label>Reason to withhold this reading
-        <select className={c.selector} value={issue} onChange={e => setIssue(e.target.value)}>
-          <option value="">No objection recorded</option>
-          {Object.entries(objections).map(([key, text]) => <option value={key} key={key}>{text}</option>)}
-        </select>
-      </label>
-      <p className={s.muted}>This changes only your view in this tab. Keep your reasoning in a private case note.
-        The original and downloads retain the evidence and built-in reading.</p>
+      <div className={c.challengeTools}>
+        <label>Reason to withhold this reading
+          <select className={c.selector} value={issue} onChange={e => setIssue(e.target.value)}>
+            <option value="">No objection recorded</option>
+            {Object.entries(objections).map(([key, text]) => <option value={key} key={key}>{text}</option>)}
+          </select>
+        </label>
+        <p className={s.muted}>This changes only your view in this tab. Keep your reasoning in a private case note.
+          The original and downloads retain the evidence and built-in reading.</p>
+      </div>
       <p>{item.attribution}</p>
       <p>{CHECKER} · {item.id} · {item.test}</p>
       <p>Normalized document SHA-256 · <code>{item.document.normalizedSha256}</code></p>
