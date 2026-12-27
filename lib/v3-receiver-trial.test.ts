@@ -120,3 +120,28 @@ test("reader faults are detected against frozen positive and uncertainty control
     if (context !== "Privacy notice") assert.equal(notice.scope?.reason, "example");
   }
 });
+
+test("published browser and Lab control rows replay with both signs and the reserved family intact", () => {
+  const text = readFileSync("research/v3-fieldwork/browser-comparison-2026-12-27.json", "utf8");
+  assert.doesNotMatch(text, /fixture-|https?:|@|\/Users\/|\/private\/|example\.|localhost|[?=]/i);
+  const comparison = JSON.parse(text);
+  assert.equal(comparison.fieldAccuracy, null);
+  assert.equal(comparison.revision, "cdaca8b12aba0f574cbb2e0cab576a3e9b14f36d");
+  assert.equal(comparison.runs.length, 4);
+  for (const [i, run] of comparison.runs.entries()) {
+    assert.equal(run.method, i === 0 || i === 3 ? "lab" : "playwright");
+    const series = i < 2 ? "development" : "reserved";
+    const plan = receiverPlan(series);
+    assert.equal(run.series, series);
+    assert.equal(run.seed, plan.seed);
+    assert.ok(run.elapsedMs > 0 && run.elapsedMs <= plan.deadlineMs);
+    const scores = scoreReceiver(plan, run.receipts, run.links, run.data);
+    assert.equal(run.checks, scores.length);
+    assert.equal(run.checks, 117);
+    assert.equal(run.positive, scores.filter(r => r.expected !== null && r.expected > 0).length);
+    assert.equal(run.zero, scores.filter(r => r.expected === 0).length);
+    assert.deepEqual(run.exceptions, scores.filter(r => r.result !== "correct"));
+    assert.deepEqual(run.exceptions, []);
+    assert.deepEqual([run.positive, run.zero], series === "development" ? [53, 55] : [70, 38]);
+  }
+});

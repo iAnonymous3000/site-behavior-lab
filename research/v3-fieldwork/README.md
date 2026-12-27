@@ -556,3 +556,27 @@ on this constructed family cannot estimate field accuracy. The fast
 unit suite injects faults into the counters and frozen reader examples
 on every change. Rerun the browser exercise before promoting recorder,
 evidence or interpretation changes.
+
+### 27 December 2026 UTC
+
+The [frozen counts](browser-comparison-2026-12-27.json) include the build,
+Chromium version, generator and scorer hashes, local joins relabeled for
+publication, visit-level observations, pointers and elapsed times. The
+unit test rebuilds each plan and replays the **scores**. Repeating the
+actual acquisition requires the loopback server. The private study files
+and original ticket values are excluded. The pointers were checked against
+the corresponding files before publication.
+
+| Arm | Family | Positive | Zero | Cache only | Misses | Time |
+|---|---|---:|---:|---:|---:|---:|
+| Lab | Development | 53 | 55 | 9 | 0 | 85.081 s |
+| Playwright | Development | 53 | 55 | 9 | 0 | 84.491 s |
+| Playwright | Reserved | 70 | 38 | 9 | 0 | 85.425 s |
+| Lab | Reserved | 70 | 38 | 9 | 0 | 85.089 s |
+
+Both arms answered the same 216 scored questions on 18 visits, plus 18
+receiver-only checks each. Headers and negative controls count as separate
+questions. The two arms each used about 0.79 seconds per supported answer,
+with no cloud visits or model calls. No paired gains or losses occurred.
+This is a small rehearsal on one controlled site. There is no estimate of
+field performance or of the speed difference between the methods.

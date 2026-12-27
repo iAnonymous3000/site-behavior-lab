@@ -387,6 +387,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/v3-fieldwork/README.md": "prose over the public reports and fieldwork examples already read, plus loopback checks",
   "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
+  "research/v3-fieldwork/browser-comparison-2026-12-27.json": "loopback-only receiver and browser checks with no field sites",
   "research/v3-fieldwork/consent-rehearsal.ts": "offline scoring exercise with invented reports and labels on reserved example URLs",
   "research/v3-fieldwork/controlled-online-2026-12-25.json": "aggregate counters from scripted local investigation pages, no field sites",
   "research/v3-fieldwork/controlled-online-2026-12-26.json": "aggregate counters from scripted local investigation pages, no field sites",
