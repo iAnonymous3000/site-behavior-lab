@@ -199,8 +199,12 @@ export type ScopeReview = {
 
 export function claimChecks(bundle: Bundle, report: Analysis, reviews: readonly ScopeReview[] = []) {
   return historicalChecks(bundle, report).map(c => {
-    const review = reviews.findLast(r => r.evidence === bundle.sha256 && r.id === c.id &&
-      r.document === c.document.normalizedSha256);
+    const matches = (r: ScopeReview) => r.evidence === bundle.sha256 && r.id === c.id &&
+      r.document === c.document.normalizedSha256;
+    // A temporary copy can pause a reading, never erase an objection or confirm scope.
+    const prior = reviews.findLast(r => !r.temporary && matches(r));
+    const review = prior && prior.decision !== "applies" ? prior :
+      reviews.findLast(r => r.temporary && r.decision !== "applies" && matches(r)) ?? prior;
     const decision = review?.superseded ? undefined : review?.decision;
     const held = c.test === "scope" || !!c.exceptions.length;
     const confirmed = !held && decision === "applies";

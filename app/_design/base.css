@@ -471,11 +471,6 @@ body:has(.da) .skip-link:focus {
   overflow-wrap: break-word;
 }
 
-.da.da.da .route-state-card > svg,
-.da.da.da .route-state-card > .brand-mark {
-  display: none;
-}
-
 .da.da.da .route-state-card .eyebrow {
   margin: 0;
   color: var(--a-carbon);

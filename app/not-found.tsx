@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { FileQuestion } from "lucide-react";
 import { DEFAULT_REPORT_MAX_COUNT } from "@/lib/report-share-retention";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "@/lib/v3/share-retention";
 import { staticAssetPath } from "./client-runtime";
@@ -34,7 +33,6 @@ export default function NotFound() {
   return (
     <SiteChrome shellClassName="da">
       <section className="side-card route-state-card" aria-labelledby="not-found-title">
-        <FileQuestion size={32} aria-hidden="true" />
         <p className="eyebrow">Evidence not found</p>
         <h1 id="not-found-title">This report or page is not available.</h1>
         <p>

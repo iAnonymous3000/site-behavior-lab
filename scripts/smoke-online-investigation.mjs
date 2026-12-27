@@ -377,6 +377,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     if (evidence) {
       await checkPassage({ page, evidence, open, width, save, button, accessibility });
       await button("Clear all").click();
+      await checkScopeHistory({ page, open, width, save, button, accessibility });
     }
     await open(data);
     await report.waitFor();
@@ -620,4 +621,130 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   assert.equal(await copy.inputValue(), "");
   assert.match(await status.innerText(), /Browser observation recorded/);
   await page.setViewportSize(zoom);
+}
+
+// Exercise the whole offline case path using a frozen version 10 example.
+// Report copies can carry decisions, but never the private passage text.
+export async function checkScopeHistory({ page, open, save, width, button, accessibility }) {
+  const size = page.viewportSize();
+  const source = name => readFile(new URL("../public/verification/" + name, import.meta.url));
+  const raw = await source("policy-direct-v10.json");
+  const { notice } = JSON.parse(await source("policy-examples-v10.json")).examples[0];
+  const title = page.locator('[id="passage-D2.2"]');
+  const status = title.getByRole("status");
+  const record = title.getByText("Review or challenge this comparison", { exact: true });
+  const choose = title.getByLabel("Reason to withhold this reading");
+  const copy = page.getByLabel("Policy text", { exact: true });
+  const preview = page.getByLabel("Copy preview", { exact: true });
+  async function cited() {
+    await page.locator("summary").filter({ hasText: /Prepare a copy for review/ }).click();
+    await page.getByLabel("Information to include").selectOption("cited");
+    await button("Preview JSON").click();
+    await preview.waitFor();
+    return preview.textContent();
+  }
+
+  await open(raw);
+  await button("Site statements").press("Enter");
+  await status.waitFor();
+  assert.match(await status.innerText(), /Scope not checked/);
+  assert.doesNotMatch((await save("Save report")).toString(), /Possible conflict/);
+  await record.press("Enter");
+  await choose.selectOption("scope");
+  assert.match((await save("Save report")).toString(), /Investigator objection/);
+  await button("Start a private case").click();
+  await page.getByRole("heading", { name: /Private case/ }).waitFor();
+  assert.match(await status.innerText(), /Another page, product or audience/);
+  await record.press("Enter");
+  assert.equal(await title.getByText("Confirm scope for this passage").count(), 0);
+  await page.getByText("Check a policy copy against the recorded text", { exact: true }).press("Enter");
+  await copy.fill(notice);
+  await button("Check text").press("Enter");
+  await button("Keep this copy in the private case").click();
+  await title.getByRole("button", { name: "Confirm scope for this passage" }).click();
+  assert.match(await status.innerText(), /Possible conflict.*Investigator confirmed/);
+  assert.match(await cited(), /Possible conflict/);
+  await copy.fill("different-private-copy");
+  await button("Check text").click();
+  assert.equal(await preview.count(), 0);
+  assert.doesNotMatch((await save("Save report")).toString(), /Possible conflict|different-private-copy/);
+  await button("Clear copy and result").click();
+  assert.match(await status.innerText(), /Possible conflict/);
+  await choose.selectOption("exception");
+  await title.getByRole("button", { name: "Record objection" }).click();
+  assert.match(await status.innerText(), /Inconclusive.*exception or date/);
+  const exported = await cited();
+  assert.match(exported, /Investigator objection/);
+  assert.doesNotMatch(exported, /Possible conflict|All requests stay in the local test/);
+
+  await page.getByText("Check a passage you choose", { exact: true }).press("Enter");
+  const selected = page.getByLabel("Highlight a passage in the matched text");
+  await selected.focus();
+  await selected.press("ControlOrMeta+a");
+  await selected.press("ArrowRight");
+  for (const _ of "local test.") await selected.press("Shift+ArrowLeft");
+  await page.getByLabel("Question about these visits").selectOption("records");
+  await button("Check selection and add to case").press("Enter");
+  await page.getByText(/Selected by the investigator from entry/).waitFor();
+  const manual = page.locator("article").filter({ hasText: "Selected by the investigator from entry" }).last();
+  assert.match(await manual.innerText(), /local test\./);
+  await manual.getByRole("heading", {level: 3, name: /Entry 6/}).waitFor();
+  for (const w of [1280, 320]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    await width();
+    await accessibility(page, "selected passage at " + w + "px");
+  }
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await manual.isVisible(), false);
+  assert.equal(await copy.isVisible(), false);
+  await page.emulateMedia({ media: "screen" });
+  assert.deepEqual(await save("Save exact original"), raw);
+  const saved = await save("Save private case");
+  const history = JSON.parse(saved);
+  assert.equal(history.schema, "sbl-case/3");
+  assert.deepEqual(history.log.map(e => e.action), ["original","review","snapshot","review","review","selection"]);
+  await open(saved, "Verify downloaded case");
+  await page.getByText("Saved file matches the current case.").waitFor();
+  await button("Clear all").click();
+  await open(saved, "Open private case");
+  await button("Read selected report").click();
+  await status.waitFor();
+  assert.match(await status.innerText(), /Inconclusive.*exception or date/);
+  const reopened = (await save("Save report")).toString();
+  assert.doesNotMatch(reopened, /Possible conflict|All requests stay in the local test/);
+  assert.match(reopened, /Investigator objection/);
+  await page.getByText("Check a passage you choose", { exact: true }).press("Enter");
+  await page.getByText(/Selected by the investigator from entry/).waitFor();
+
+  // The combined download must use the same decision as the active report.
+  // A new, distinct intent makes this a second unsigned local fixture.
+  await record.press("Enter");
+  await title.getByRole("button", { name: "Confirm scope for this passage" }).click();
+  const later = JSON.parse(await source("policy-qualified-v10.json"));
+  later.evidence.intent.requestId = "2".repeat(32);
+  later.sha256 = createHash("sha256").update(canonicalJsonV3(later.evidence)).digest("hex");
+  await open(Buffer.from(JSON.stringify(later)), "Add a later study");
+  const group = page.getByRole("region", { name: "Private case", exact: true });
+  const all = group.locator("summary").filter({ hasText: "Prepare a copy for review · all 2 studies" });
+  await all.waitFor();
+  await page.getByLabel("Study to review").selectOption("0");
+  await button("Read selected report").click();
+  async function combined() {
+    await all.click();
+    await group.getByLabel("Information to include").selectOption("cited");
+    await group.getByRole("button", { name: "Preview JSON", exact: true }).click();
+    return group.getByLabel("Copy preview").textContent();
+  }
+  assert.match(await combined(), /Possible conflict/);
+  await page.getByText("Check a policy copy against the recorded text", { exact: true }).press("Enter");
+  await copy.fill("different-private-copy");
+  await button("Check text").click();
+  assert.equal(await preview.count(), 0);
+  const paused = await combined();
+  assert.doesNotMatch(paused, /Possible conflict|different-private-copy/);
+  assert.match(paused, /Comparison paused/);
+  await open(await save("Save private case"), "Verify downloaded case");
+  await page.getByText("Saved file matches the current case.").waitFor();
+  await button("Clear all").click();
+  await page.setViewportSize(size);
 }

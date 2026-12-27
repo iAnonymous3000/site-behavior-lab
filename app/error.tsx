@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AlertTriangle, FlaskConical } from "lucide-react";
 import { staticAssetPath } from "./client-runtime";
 
 export default function ErrorPage() {
@@ -10,10 +9,6 @@ export default function ErrorPage() {
   return (
     <main className="app-shell route-state-shell da">
       <section className="side-card route-state-card" role="alert" aria-labelledby="route-error-title">
-        <div className="brand-mark" aria-hidden="true">
-          <FlaskConical size={22} />
-        </div>
-        <AlertTriangle size={32} aria-hidden="true" />
         <p className="eyebrow">Site Behavior Lab</p>
         <h1 id="route-error-title" tabIndex={-1} ref={heading}>This page could not be shown.</h1>
         <p>If a visit finished, its report may have been saved. Retry reloads this page and can clear unsaved work.</p>

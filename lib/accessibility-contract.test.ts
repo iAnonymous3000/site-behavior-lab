@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { renderTsxComponent } from "./v3-test-render";
 import { DURABLE_SCAN_JOB_REPORT_MIN_SURVIVAL_MS } from "./report-store";
 import { DEFAULT_REPORT_MAX_COUNT, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES } from "./report-share-retention";
 
@@ -288,8 +289,10 @@ test("theme controls track OS preference changes unless a local override is acti
   }
 
   // Until the effect resolves the OS preference the button must not claim a direction.
-  assert.match(toggle, /: "Switch colour theme"/);
-  assert.match(toggle, /<SunMoon size=\{18\} aria-hidden="true" \/>/);
+  const button = renderTsxComponent("app/_components/theme-toggle.tsx", "ThemeToggle", {});
+  assert.match(button, /<button [^>]*disabled=""[^>]*aria-label="Switch colour theme"/);
+  assert.match(button, /<svg [^>]*aria-hidden="true"/);
+  assert.doesNotMatch(button, /<path|Switch to (dark|light)/);
 });
 
 test("category summaries keep valid definition-list semantics and usable touch targets", () => {

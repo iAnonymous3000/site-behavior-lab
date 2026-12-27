@@ -69,7 +69,10 @@ function check(path, pin, keys, mixed) {
         assert.equal(record.reference, notice.sha256);
         assert.equal(record.decision === "applies", step !== null);
         if (parts[1] === "statement") assert.ok(!parts[3] && notice.statements[Number(parts[4]) - 1]);
-        else assert.ok(parts[3] && step === null);
+        else {
+          const source = parts[3] === "W" ? notice.withheld : notice.statements;
+          assert.ok(parts[3] && step === null && source?.[Number(parts[4]) - 1]);
+        }
       }
       if (step !== null) {
         assert.ok(Number.isInteger(step) && step >= 1 && step < record.step);
@@ -84,7 +87,8 @@ function check(path, pin, keys, mixed) {
             .map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
           const { start, end, test, days } = record;
           assert.ok(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= body.length);
-          assert.ok(body.slice(start,end).trim() && hash(body.slice(start,end)) === record.reference);
+          const selected = body.slice(start, end);
+          assert.ok(selected.trim() && !/[\ud800-\udfff]/u.test(selected) && hash(selected) === record.reference);
           assert.ok(["title","location","refusal","consent","lifetime","dnt","gpc","container","records"].includes(test));
           assert.ok(test === "lifetime" ? Number.isInteger(days) && days > 0 && days <= 999 : days === null);
         }

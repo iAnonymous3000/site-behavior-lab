@@ -66,6 +66,11 @@ test("case-only confirmation needs the exact notice, a matching passage and an e
   assert.equal(inspect(saved).status, "inconclusive");
   assert.equal(inspect(saved).scope.state, "disputed");
   const reviews = studyReviews(saved, 0);
+  const paused = { ...reviews.at(-1)!, decision: "uncertain" as const, temporary: true };
+  const check = (r: typeof reviews) => claimChecks(bundle, analysis, r).find(c => c.id === initial.id)!;
+  assert.equal(check([...reviews, paused]).scope.explanation, inspect(saved).scope.explanation);
+  assert.equal(check([{ ...paused, decision: "applies" }]).status, "scope-unchecked");
+  assert.equal(check([...studyReviews(applied, 0), paused]).status, "inconclusive");
   const view = portable([{ bundle, reviews, sha256: bytesHash(file) }], "cited");
   const projected = await localProjection(local(saved), { disclosure: "cited" });
   assert.deepEqual(projected.view, view);
@@ -111,6 +116,31 @@ test("a scope decision cannot bypass a withheld passage or borrow another study,
     const last = { ...item, sha256: digest(item) };
     const checkpoint = digest({ schema: data.schema, interpretation: data.interpretation, entries: last.step, latest: last.sha256 });
     await assert.rejects(openCase(JSON.stringify({ ...data, log: [...data.log.slice(0,-1),last], checkpoint })));
+  }
+});
+
+test("the independent reader checks withheld row positions even in a newly pinned history", async t => {
+  const book = await addStudy(null, read("qualified"));
+  const challenged = reviewPassage(book, 0, inspect(book), "scope");
+  const data = JSON.parse(encodeCase(challenged));
+  const dir = mkdtempSync(join(tmpdir(), "sbl-withheld-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "case.json");
+  const verify = () => {
+    writeFileSync(path, JSON.stringify(data));
+    return spawnSync(process.execPath, ["scripts/verify-investigation-case.mjs", path, data.checkpoint], { encoding: "utf8" });
+  };
+  assert.equal(verify().status, 0);
+  const { sha256, ...entry } = data.log[1];
+  for (const passage of ["scope-D2.W99", "scope-D2.U1"]) {
+    const row = { ...entry, passage };
+    const latest = digest(row);
+    data.log[1] = { ...row, sha256: latest };
+    data.checkpoint = digest({ schema: data.schema, interpretation: data.interpretation, entries: 2, latest });
+    await assert.rejects(openCase(JSON.stringify(data)));
+    const check = verify();
+    assert.equal(check.status, 1);
+    assert.doesNotMatch(check.stdout + check.stderr, /scope-D2|example.org|Google Analytics/);
   }
 });
 

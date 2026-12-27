@@ -1,6 +1,5 @@
 "use client";
 
-import { AlertTriangle, FlaskConical } from "lucide-react";
 import { staticAssetPath } from "./client-runtime";
 // A root-layout failure has no inherited styles or fonts.
 import "./_design/tokens.css";
@@ -23,10 +22,6 @@ export default function GlobalError() {
       <body>
         <main className="app-shell route-state-shell da">
           <section className="side-card route-state-card" role="alert" aria-labelledby="global-error-title">
-            <div className="brand-mark" aria-hidden="true">
-              <FlaskConical size={22} />
-            </div>
-            <AlertTriangle size={32} aria-hidden="true" />
             <p className="eyebrow">Site Behavior Lab could not load</p>
             <h1 id="global-error-title">The page failed before it could be displayed.</h1>
             <p>

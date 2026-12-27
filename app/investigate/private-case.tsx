@@ -15,7 +15,7 @@ import { networkSummary, pageConflict } from "@/lib/v3/online/location";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
 import { OnlineReport } from "./online-report";
-import type { Objections } from "./passage-review";
+import type { CurrentCopy, Objections } from "./passage-review";
 import { reviewLabels } from "@/lib/v3/online/claim-check";
 import { SelectedText } from "./selected-text";
 import { EvidenceCopy } from "./evidence-copy";
@@ -194,7 +194,7 @@ function Annotation({ book, index, change, draft, onDraft }: {
         {options.map(o => <option key={o.document} value={o.document}>D{o.document} · {o.path}</option>)}
       </select>
     </label>}
-    {(snapshot || transfer) && <p>This entry saves the case in version 2. Earlier checkpoints still cover their own entries.
+    {(snapshot || transfer) && <p>This requires case version 2 or later. Earlier checkpoints still cover their own entries.
       Keep the previous file. Snapshots and custody records stay out of findings copies.</p>}
     {action === "reminder" ? <label>Review date <input type="date" value={note} autoComplete="off" onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label> :
       !key && <><label>{snapshot ? "Private copy of policy text" : "Private entry"}
@@ -273,6 +273,7 @@ type Inputs = { initial: Casebook; fresh: boolean; onDirty: (dirty: boolean) => 
 export function CasePanel({ initial, fresh, onDirty }: Inputs) {
   const [book, setBook] = useState(initial);
   const [reading, show] = useState(fresh);
+  const [copy, setCopy] = useState<CurrentCopy>(null);
   const readingTitle = useRef<HTMLDivElement>(null);
   const [selected, select] = useState(initial.studies.length - 1);
   const [operation] = useState(() => new LatestClientOperation());
@@ -316,7 +317,7 @@ export function CasePanel({ initial, fresh, onDirty }: Inputs) {
       return next;
     }, {
       onStart: () => { setBusy(true); setError(""); },
-      onSuccess: value => { setBook(value); select(value.studies.length - 1); show(false); },
+      onSuccess: value => { setBook(value); select(value.studies.length - 1); setCopy(null); show(false); },
       onError: issue => setError(issue instanceof SignatureUnavailable ? issue.message :
         "Choose a later, distinct online evidence file for the same final origin, up to 8 MiB. The existing case was kept."),
       onSettled: () => setBusy(false)
@@ -361,7 +362,7 @@ export function CasePanel({ initial, fresh, onDirty }: Inputs) {
     <fieldset disabled={busy} className={c.studies}>
       <legend>Evidence and notes</legend>
       <label>Study to review
-        <select value={selected} disabled={draft} onChange={e => { select(Number(e.currentTarget.value)); show(false); }}>
+        <select value={selected} disabled={draft} onChange={e => { select(Number(e.currentTarget.value)); setCopy(null); show(false); }}>
           {book.studies.map((item, i) => <option key={item.sha256} value={i}>{i + 1} · {item.bundle.evidence.startedAt}</option>)}
         </select>
       </label>
@@ -381,7 +382,10 @@ export function CasePanel({ initial, fresh, onDirty }: Inputs) {
       <Annotation key={"note-" + selected} book={book} change={change} index={selected} draft={entry} onDraft={setEntry} />
       <SelectedText key={selected} book={book} index={selected} change={change} />
       <Brief key={"brief-" + selected} book={book} change={change} index={selected} />
-      {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint} studies={book.studies.map((s,i) => ({ ...s, reviews: studyReviews(book,i) }))} />}
+      {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint + JSON.stringify(copy?.pending)}
+        studies={book.studies.map((s, i) => ({
+          ...s, reviews: studyReviews(book, i).concat(i === selected && copy ? copy.pending : [])
+        }))} />}
       <History book={book} />
     </fieldset>
     <p className={s.muted}>Up to three chronological studies of the same site and 100 log entries. Retest only with current permission.
@@ -390,7 +394,7 @@ export function CasePanel({ initial, fresh, onDirty }: Inputs) {
   </section>
     {reading && <div ref={readingTitle} tabIndex={-1}>
       <OnlineReport key={study.sha256} bundle={study.bundle} original={study.raw} imported
-        reviewCase={{ book, index: selected, change, disabled: busy || draft }} />
+        reviewCase={{ book, index: selected, change, disabled: busy || draft, copy, setCopy }} />
     </div>}
   </>;
 }
@@ -413,7 +417,8 @@ export function StartCase({ raw, objections, onStart }: { raw: string; objection
         onSettled: () => setPending(false)
       });
     }}>Start a private case</button>
-    <span className={s.muted}>Keep objections, review scope against a saved copy or compare a later study.</span>
+    <span className={s.muted}>Keep objections, review scope against a saved copy or compare a later study.
+      Decisions and selected passages use case version 3.</span>
     {failed && <span role="alert">Could not recheck the original. Keep the evidence file.</span>}
   </div>;
 }

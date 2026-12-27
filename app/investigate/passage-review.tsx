@@ -4,21 +4,26 @@ import { useId, useMemo, useRef, useState } from "react";
 import { checkCopy, documents, SNAPSHOT_LIMIT } from "@/lib/v3/cases/snapshot";
 import { preserveNotice, reviewPassage, studyReviews, type Casebook } from "@/lib/v3/cases/casebook";
 import type { Analysis } from "@/lib/v3/online/analysis";
-import { CHECKER, claimChecks, reviewLabels, statusText, type Claim, type Decision } from "@/lib/v3/online/claim-check";
+import { CHECKER, claimChecks, reviewLabels, statusText, type Claim, type Decision, type ScopeReview } from "@/lib/v3/online/claim-check";
 import type { Bundle } from "@/lib/v3/online/evidence";
 import c from "./online.module.css";
 import s from "./investigate.module.css";
 
 export type CopyCheck = { document: string; result: ReturnType<typeof checkCopy> | null };
 
-export type ReviewCase = { book: Casebook; index: number; change: (book: Casebook) => void; disabled: boolean };
+export type CurrentCopy = (CopyCheck & { pending: ScopeReview[] }) | null;
+export type ReviewCase = {
+  book: Casebook; index: number; change: (book: Casebook) => void; disabled: boolean;
+  copy: CurrentCopy; setCopy: (state: CurrentCopy) => void
+};
 type Objection = Exclude<Decision, "applies">;
 export type Objections = Map<Claim, Objection>;
 
 // The persisted case, a desk objection and a temporary copy mismatch all
 // feed the same reading for this report and its disclosure previews.
 export function usePassageReview(bundle: Bundle, report: Analysis, file?: ReviewCase) {
-  const [copy, change] = useState<CopyCheck | null>(null);
+  const [local, setLocal] = useState<CurrentCopy>(null);
+  const copy = file ? file.copy : local;
   const [objections, set] = useState<Objections>(new Map());
   const original = useMemo(() => claimChecks(bundle, report), [bundle, report]);
   const log = file?.book, index = file?.index;
@@ -35,19 +40,23 @@ export function usePassageReview(bundle: Bundle, report: Analysis, file?: Review
     }
     return ids;
   }, [bundle, index, log, original]);
+  function change(next: CopyCheck | null) {
+    const update = file?.setCopy ?? setLocal;
+    if (!next) return update(null);
+    const pending = original.filter(item => item.test !== "scope" && item.document.id === next.document &&
+      !next.result?.verified.includes(item.id)).map(item => ({
+        evidence: bundle.sha256, document: item.document.normalizedSha256, id: item.id,
+        decision: "uncertain" as const, temporary: true
+      }));
+    update({ ...next, pending });
+  }
   const reviews = useMemo(() => {
     const items = log && index !== undefined ? studyReviews(log, index) : [];
-    const add = (item: Claim, decision: Decision, temporary = false) => items.push({
-      evidence: bundle.sha256, document: item.document.normalizedSha256, id: item.id, decision, temporary
+    for (const [item, decision] of objections) items.push({
+      evidence: bundle.sha256, document: item.document.normalizedSha256, id: item.id, decision
     });
-    for (const [item, reason] of objections) add(item, reason);
-    if (copy) for (const item of original) {
-      if (item.document.id === copy.document && item.test !== "scope" && !copy.result?.verified.includes(item.id)) {
-        add(item, "uncertain", true);
-      }
-    }
-    return items;
-  }, [bundle, copy, index, log, objections, original]);
+    return items.concat(copy?.pending ?? []);
+  }, [bundle, copy, index, log, objections]);
   const checks = useMemo(() => claimChecks(bundle, report, reviews), [bundle, report, reviews]);
   function object(item: Claim, reason: Objection | "") {
     const key = original.find(c => c.id === item.id)!;
