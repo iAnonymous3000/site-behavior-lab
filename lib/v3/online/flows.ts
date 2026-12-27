@@ -181,11 +181,13 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
         routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"), method);
       const reader = extra && parameterHints(page);
       const fields = classifyFields(u.searchParams, postData, page, reader?.scalar);
+      // Only a page POST can be resolved later by the empty-body check.
+      const deferred = !!review.emptyPosts && typeof id === "string" && method === "POST" && postData === undefined;
       if (extra && reader) {
         const sources: Shape["sources"] = [];
         if (u.search) sources.push("query");
         if (postData || hasPostData && postData === undefined) sources.push("body");
-        let partial = fields.limited || !!hasPostData && postData === undefined && typeof id !== "string";
+        let partial = fields.limited || !!hasPostData && postData === undefined && !deferred;
         // Matrix parameters are separate from the URL query. Inspect only
         // a bounded final path segment, never retain it or infer a service.
         const tail = u.pathname.slice(u.pathname.lastIndexOf("/") + 1);
@@ -203,7 +205,7 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       }
       if (fields.limited) review.incompleteFields = true;
       if (hasPostData && !postData) {
-        if (review.emptyPosts && typeof id === "string" && method === "POST" && postData === undefined) missing.add(id);
+        if (deferred) missing.add(id);
         else if (postData !== "" || !review.emptyPosts) review.incompleteFields = true;
       }
       if (separateRoutes && !script && routePath.test(u.pathname) && route === "other" &&

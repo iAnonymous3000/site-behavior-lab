@@ -52,6 +52,18 @@ const unconfirmed = process.argv[3] === "--unconfirmed";
 const variable = process.argv[3] === "--variable";
 const contexts = process.argv[3] === "--contexts";
 const parameters = process.argv[3] === "--parameters";
+const parameterControls = {
+  address: "/outside", identifier: "/local-metric", unconfirmed: "/not-ok", opaque: "/body",
+  title: "/stat;a=1;title=fixture-secret"
+};
+function inputCounts(requests) {
+  const inputs = Object.entries(parameterControls);
+  const sent = status => requests.filter(r => r.finished === status && inputs.some(([, path]) => path === r.path)).length;
+  return {
+    ...Object.fromEntries(inputs.map(([key, path]) => [key, requests.filter(r => r.path === path).length])),
+    sent204: sent(204), sent503: sent(503)
+  };
+}
 const partialFields = process.argv[3] === "--partial-fields";
 const bannerSource = process.argv[3] === "--cookieyes" ? "cookieyes" :
   process.argv[3] === "--complianz" ? "complianz" : "explicit";
@@ -288,11 +300,13 @@ try {
     (req, res) => {
       const url = new URL(req.url, "https://" + req.headers.host);
       if (exercise) return exercise.serve(req, res, url);
-      log.push({
+      const entry = {
         phase, host: url.hostname, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
         titleSeen: passages && url.searchParams.get("dt") === "fixture-secret",
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
-      });
+      };
+      log.push(entry);
+      if (parameters) res.once("finish", () => { entry.finished = res.statusCode; });
       if (denied) return res.writeHead(429, { "content-type": "text/html" }).end("<title>Too many requests</title>");
       if (embedded === "frame" && url.pathname === "/consent") {
         res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8" }).end(html(url.pathname));
@@ -410,8 +424,9 @@ async function rehearse(driver) {
       const rows = sample.visit.detail.review.parameters;
       assert.equal(rows.omitted, 0);
       const received = log.filter(r => r.phase.number === i + 1);
-      for (const path of ["/outside", "/local-metric", "/not-ok", "/body", "/stat;a=1;title=fixture-secret"]) {
-        assert.equal(received.filter(r => r.path === path).length, 1);
+      for (const path of Object.values(parameterControls)) {
+        assert.deepEqual(received.filter(r => r.path === path).map(r => r.finished),
+          [path === "/not-ok" ? 503 : 204]);
       }
       assert.equal(rows.rows.length, 5);
       const row = name => rows.rows.find(r => r.hints.includes(name));
@@ -744,6 +759,8 @@ async function rehearse(driver) {
         refused: requests.filter(e => e.path === "/" && e.cookie.includes(savedChoice)).length,
         pageViews: requests.filter(e => e.event === "page_view").length,
         ...(passages ? { titles: requests.filter(e => e.path === "/g/collect" && e.titleSeen).length } : {}),
+        // Preserve counts by fixture, never the submitted body, URL or values.
+        ...(parameters ? { inputs: inputCounts(requests) } : {}),
         ...(partialFields ? { clarity: count("/collect"), zaraz: count("/cdn-cgi/zaraz/t") } : {}),
         scrolls: requests.filter(e => e.event === "scroll").length,
         tag: count("/gtag/js"), conversion: count("/pagead/viewthroughconversion/555444333/"), pixel: count("/tr/"),

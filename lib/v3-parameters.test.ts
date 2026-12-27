@@ -85,6 +85,20 @@ function example() {
   return file;
 }
 
+test("unavailable request bodies stay partial even when the method has no empty-POST check", () => {
+  const { client, review } = start();
+  for (const [i, method] of ["POST", "PUT", "PATCH", "DELETE"].entries()) {
+    client.request(i + 1, method, origin + "?event=page_view", method, false, 1, undefined, true);
+  }
+  client.request(5, "plain", origin + "?event=page_view", "PUT", false, 1, undefined, false);
+  client.finish(() => 204, undefined, () => false);
+  assert.equal(review.incompleteFields, true);
+  const rows = review.parameters!.rows;
+  assert.deepEqual(rows.map(r => r.partial), [true, true, true, true, false]);
+  assert.deepEqual(rows.map(r => r.sources.includes("body")), [true, true, true, true, false]);
+  assert.ok(rows.every(r => r.status === 204 && r.hints.includes("page-view")));
+});
+
 test("the new observation has a versioned closed shape, cited rows and no effect on prior comparisons", () => {
   const f = example();
   const open = () => openBundle(JSON.stringify(seal(f)));
