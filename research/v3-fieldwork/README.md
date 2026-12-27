@@ -510,3 +510,49 @@ The output omits domain names.
 This check emits no release verdict. The
 [research evidence requirements](../../docs/research-evidence-model.md)
 and separate [1.1 milestones](../../RELEASE_READINESS.json) still apply.
+
+## Generated receiver comparison
+
+These are instrument checks against one synthetic website. The plan, HTTPS
+receiver, browser record and answer are separate. Both browsers use the
+same local TLS server, proxy, Chromium build, fresh desktop profiles,
+headers, script-visible signals, order, 6,020 ms initial pause, four
+scrolls 260 ms apart and 2,200 ms final wait. Each arm has nine visits
+and twelve minutes. No real target or paid service is used. The Lab emits
+the normal investigation. The comparison uses Playwright response and
+failure listeners with prior knowledge of the fixture routes, without the
+Lab observers or decision logic. It is a check of browser acquisition,
+not an estimate of the performance of any human or model.
+
+Use a clean checkout. Compile once and use a fresh private directory.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json &&
+out=$(mktemp -d) &&
+node scripts/rehearse-online-investigation.mjs "$out/lab" --generated &&
+node scripts/rehearse-online-investigation.mjs "$out/browser" --generated --reference &&
+node scripts/rehearse-online-investigation.mjs "$out/paired-browser" --reserved --reference &&
+node scripts/rehearse-online-investigation.mjs "$out/paired-lab" --reserved
+```
+
+The development seed is `8c28065b`. Reserve the whole simultaneous frame
+and service-worker family (`f22bc8f7`) until both adapters and the score
+are frozen. Once inspected, those cases become public regressions. Do
+not tune and relabel them as a fresh test. The browser binds each slot to
+a one-use document ticket independently of where callbacks arrive. The
+receiver holds at most 20 events per document. Keep the tickets and
+individual raw outputs private.
+
+Each visit must pass 13 checks. Compare both signals, seven route/event
+multiplicities, cache receipts, blocked attempts, 503 responses and one
+cited positive page view. The cache check covers only the receiver
+because a cached body can produce multiple browser responses. A 503 or
+blocked attempt must never increment delivery. The reference answer is
+a direct event lookup. Count all missing or incomplete slots separately.
+A missing receiver, late run or failed control makes the exercise
+incomplete. Report every miss. No tolerance for unsupported delivery,
+uncited positives, disclosure or unsupported reassurance. Zero misses
+on this constructed family cannot estimate field accuracy. The fast
+unit suite injects faults into the counters and frozen reader examples
+on every change. Rerun the browser exercise before promoting recorder,
+evidence or interpretation changes.

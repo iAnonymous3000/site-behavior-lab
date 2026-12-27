@@ -38,6 +38,12 @@ for (const file of output ? [output, ...(withCounts ? [output + ".receiver.json"
     if (issue.code !== "ENOENT") throw issue;
   }
 }
+const series = process.argv[3] === "--generated" ? "development" : process.argv[3] === "--reserved" ? "reserved" : null;
+const reference = process.argv[4] === "--reference";
+assert.ok(process.argv.length <= 5 && (!process.argv[4] || series && reference), "Unknown comparison");
+const controls = series ? await import("./control-receiver.mjs") : null;
+if (series) assert.ok(output && !withCounts, "Use an exclusive output path for a generated series.");
+const exercise = series ? controls.controlled(series, output) : null;
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
 const denied = process.argv[3] === "--denied";
 const directoryCase = process.argv[3] === "--directory";
@@ -55,12 +61,12 @@ const savedChoice = bannerSource === "cookieyes" ? "cookieyes-consent=consentid:
 const continued = process.argv[3] === "--continued";
 const eventsOnly = process.argv[3] === "--events-only";
 const notice = process.argv[3] === "--notice" || continued || eventsOnly;
-assert.ok(!process.argv[3] || quiet || denied || variable || contexts || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
+assert.ok(!process.argv[3] || series || quiet || denied || variable || contexts || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
-const observe = notice || contexts || partialFields || variable || denied || quiet;
+const observe = !!series || notice || contexts || partialFields || variable || denied || quiet;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
   authorized: true, choices: !observe, markers: !observe, repeat
@@ -255,6 +261,7 @@ try {
   server = createServer({ key: await readFile(join(directory, "key.pem")), cert: await readFile(join(directory, "cert.pem")) },
     (req, res) => {
       const url = new URL(req.url, "https://" + req.headers.host);
+      if (exercise) return exercise.serve(req, res, url);
       log.push({
         phase, host: url.hostname, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
@@ -326,6 +333,21 @@ try {
       ...(sendsDnt(mode) ? { extraHTTPHeaders: { DNT: "1" } } : {}), acceptDownloads: false
     })
   };
+  if (reference) await controls.browserSample(driver, exercise, output);
+  else await rehearse(driver);
+} finally {
+  await browser?.close();
+  await proxy?.close();
+  server?.closeAllConnections();
+  server?.close();
+  await rm(directory, { recursive: true, force: true });
+}
+
+async function rehearse(driver) {
+  if (exercise) {
+    const fresh = driver.fresh;
+    driver.fresh = async mode => exercise.witness(await fresh(mode), () => controls.progressKey(phase));
+  }
   let released = false;
   const response = investigationStream(intent, AbortSignal.timeout(12 * 60_000), (input, signal, update, capture) =>
     conduct(input, driver, signal, p => {
@@ -344,7 +366,11 @@ try {
   const { evidence } = openBundle(raw, intent);
   assert.equal(evidence.stop, denied ? "challenge" : "complete");
   assert.ok(!raw.includes("fixture-secret") && !raw.includes(before) && !raw.includes(after) && !raw.includes("sblq"));
-  if (denied) {
+  if (exercise) {
+    assert.ok(!raw.includes("fixture-"));
+    await writeFile(output, raw, { mode: 0o600, flag: "wx" });
+    exercise.finish(controls.recorded(analyze(result)), raw, browser.version());
+  } else if (denied) {
     assert.equal(evidence.profiles.length, 0);
     assert.equal(log.filter(e => e.path === "/").length, 1);
     assert.equal(evidence.discovery[0].visit.observed.status, 429);
@@ -642,13 +668,7 @@ try {
     counts = { schema: "sbl-loopback-counts/1", studySha256: createHash("sha256").update(raw).digest("hex"), rows };
   }
   // Only a complete, checked fixture belongs in a rehearsal packet.
-  if (output) await writeFile(output, raw, { mode: 0o600, flag: "wx" });
+  if (output && !exercise) await writeFile(output, raw, { mode: 0o600, flag: "wx" });
   if (counts) await writeFile(output + ".receiver.json", JSON.stringify(counts, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   console.log("Independent HTTPS receiver and offline recomputation passed.", phase.number, "visits.");
-} finally {
-  await browser?.close();
-  await proxy?.close();
-  server?.closeAllConnections();
-  server?.close();
-  await rm(directory, { recursive: true, force: true });
 }
