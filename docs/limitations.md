@@ -31,6 +31,17 @@ the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
 Resubmitting after an interrupted response starts a new scan.
 
+### Reading a v3.39 visit
+
+From `sbl-v3.39.0` the scanner reduces additional identifying path segments
+before saving. The [path checks](provider-review.md#path-and-retention-checks)
+describe the exact coverage and the limits. Browser actions and the request
+counting rules are unchanged. Comparing reduced paths cannot establish page
+identity. Use matching scanner versions and the same declared scenario for
+a pair with a reduced address. Each new measurement gets a new ID.
+The reader checks originally stored bytes before applying current masking.
+A changed projection cannot carry the old digest as its own.
+
 Visit interpretation 5 counts the distinct final third-party hosts with
 a recorded 2xx response and shows which lack a beacon summary at the same
 host. A cached response can count. A match cannot decode a particular

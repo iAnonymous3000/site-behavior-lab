@@ -7,6 +7,10 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- [Scanner `sbl-v3.39.0`](docs/limitations.md#reading-a-v339-visit) masks
+  additional date, phone and identifier shapes and identity-labelled paths.
+  Earlier evidence stays bound to its stored bytes.
+
 - Online reader `sbl-reader/2` separates the time of a choice, its
   confirmation, the open page, reopening and later pages. It shows
   counterexamples and outside responses without ranking privacy settings.

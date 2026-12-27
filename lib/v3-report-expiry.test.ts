@@ -8,7 +8,7 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { isReportLiveV3 } from "./v3/report-expiry";
 import { loadServableReportV3, persistFreshReportV3, reportResponseCacheControlV3 } from "./v3/runtime/store-context";
 import { V3ShareCapacityError } from "./v3/share-retention";
-import { createFsBlobStoreV3, expiringRetentionBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { createFsBlobStoreV3, expiringRetentionBlobKeyV3, reportBlobKeyV3, reportPdfBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 const now = "2026-12-16T00:00:00.000Z";
@@ -128,4 +128,36 @@ test("metadata cleanup preserves milliseconds and records only expired corpus to
   assert.equal(await store.pruneExpiredReports(ctx.blobStore, deadline), 1);
   assert.equal(await store.isCorpusReportExpired(live, now), false);
   assert.equal(await store.isCorpusReportExpired(live, deadline), true);
+});
+
+test("a private synthetic path is absent from stored records and expiry precedes cleanup", async t => {
+  const { ctx, store } = await fixture(t);
+  const item = report(28);
+  const id = item.reportId;
+  const privatePart = "sample-person";
+  item.targetUrl = item.finalUrl = item.leadArm.finalUrl = item.leadArm.network[0].url =
+    "https://shop.example/people/" + privatePart;
+  const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
+  const stored = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt });
+  const blob = reportBlobKeyV3(id), lease = expiringRetentionBlobKeyV3(id);
+  const pdfs = [reportPdfBlobKeyV3(stored.report), reportPdfBlobKeyV3(stored.report, "v33")];
+  for (const key of pdfs) await ctx.blobStore.putBinary(key, Uint8Array.of(37, 80, 68, 70), "application/pdf");
+  const original = await ctx.blobStore.getJson(blob);
+  assert.ok(original?.includes("[redacted-token]"));
+  assert.ok(!JSON.stringify([original, await store.getReportMeta(id), await ctx.blobStore.getJson(lease),
+    await loadServableReportV3(ctx, id)]).includes(privatePart));
+  assert.equal(reportResponseCacheControlV3("unlisted", expiresAt, 60), "private, no-store");
+  t.mock.timers.setTime(Date.parse(expiresAt) - 1);
+  assert.ok(await loadServableReportV3(ctx, id));
+  t.mock.timers.setTime(Date.parse(expiresAt));
+  assert.equal(await loadServableReportV3(ctx, id), null);
+  assert.equal(await ctx.blobStore.getJson(blob), original);
+  assert.ok(await store.getReportMeta(id));
+  assert.ok(await ctx.blobStore.getJson(lease));
+  for (const key of pdfs) assert.ok(await ctx.blobStore.getBinary(key));
+  assert.equal(await store.pruneExpiredReports(ctx.blobStore, expiresAt), 1);
+  assert.equal(await ctx.blobStore.getJson(blob), null);
+  assert.equal(await ctx.blobStore.getJson(lease), null);
+  assert.equal(await store.getReportMeta(id), null);
+  for (const key of pdfs) assert.equal(await ctx.blobStore.getBinary(key), null);
 });

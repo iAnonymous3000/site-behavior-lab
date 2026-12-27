@@ -4,6 +4,37 @@ These observations describe the reference deployment. A checkout can show
 what the application enforces. It cannot establish the current settings of
 the hosting account. Keep a dated readback when those settings change.
 
+## Path and retention checks
+
+Use these boundaries when describing the Lab’s own privacy. The observations
+below use synthetic data on a local filesystem and SQLite. The dated
+provider evidence below describes settings separately. It does not prove
+the timing of an individual deletion.
+
+| Data | Destination and lifetime | How to check and what remains unknown |
+|---|---|---|
+| Submitted single-page address | The service receives the host and path. The destination receives the visited address. Ordinary segments and subdomains may be in the report. | Check the address preview and remove private details. A site or service it contacts can keep separate records. |
+| Request paths, initiators, redirects, scripts and cookie paths | The report writer reduces URLs before storage and the reader applies current masking after checking stored bytes. A share stores report JSON and an index entry. | [Path tests](../lib/v3-path-privacy.test.ts) check encoded components, nested URLs, headers, caller metadata, public JSON, findings, Markdown and print HTML. A name or short code without context can still be visible. |
+| Unlisted report and PDF | The reference link expires after seven days. The retention record, report, metadata and any cached PDF may exist until cleanup. Permanent published samples follow a separate process. | [Local expiry test](../lib/v3-report-expiry.test.ts) checks a synthetic share one millisecond before and at expiry, then inspects objects before and after pruning. It includes two PDF cache versions. Downloads and copies outside the store can persist. |
+| Online study | The operator submits a domain. Live observations stream through the service. The case desk reads original files in the tab. Saved files and deliberate exports stay under the operator’s control. | Check the offline workflow without network access. A cited export discloses selected evidence. A local agent’s client can forward what it reads to a provider. |
+| Request metadata, rate limits and diagnostics | Edge and service infrastructure can see connection data. Operational logs, security events, backups and a receiving site have separate policies. | Check deployment settings and bounded error messages. Link expiry, a masked URL and an absent log entry cannot establish erasure across providers. |
+
+The v3.39 path test uses 16 synthetic inputs at four encoding depths.
+Examples include separated dates, US phone formats, 3-2-4 digit groups,
+a letter plus seven digits and names or short codes under identity labels.
+Article dates in one segment can be masked too. Ordinary date directories,
+product and legal references and route names can survive. A short code
+or a name that resembles a generic page slug cannot reliably be detected.
+Unlabelled numbers, international formats and prose require manual review.
+Inspection of the 22 historical v3 reports, including their nested fields,
+found no changed public report under this rule. This is a fixed-point
+check on those bytes, not a finding about unseen data.
+
+Use the [inventory procedure](#observe-storage-cleanup-without-reading-reports)
+for a permitted provider check. Keep receipt and cutoff constant. Record
+link availability, object cleanup, metadata, caches and log observations
+individually. Mark anything that was not observed unknown.
+
 ## December 26, 2026 readback
 
 The [operator observation](provider-readback-2026-12-26.json) covers the

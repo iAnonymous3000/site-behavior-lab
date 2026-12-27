@@ -1,2 +1,2 @@
-// Per-hop redirect evidence, linked analytics replies, bounded POST checks and passive consent coverage.
-export const SCANNER_V3_VERSION = "sbl-v3.38.0";
+// Reduce identifying path components before report storage. Keep visit behavior unchanged.
+export const SCANNER_V3_VERSION = "sbl-v3.39.0";

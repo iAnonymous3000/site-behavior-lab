@@ -245,8 +245,9 @@ export default function PrivacyPage() {
         <ul>
           <li>
             The homepage scanner saves live v3 reports as unlisted shares. It removes usernames, passwords, queries
-            and fragments from report URLs. The scanner replaces path segments it recognizes as email addresses, tokens or typing test
-            values. The full host name, including subdomains, and ordinary path segments can remain visible.
+            and fragments from report URLs. It masks recognized email addresses, tokens, typing test values,
+            some date and phone formats, and values following labels such as “patients”. Names and short codes
+            can still look like ordinary page titles. The full host name, including subdomains, and ordinary path segments can remain visible.
             Long paths may be shortened. Reports can include cookie and storage names, with recognized tokens
             masked. They omit cookie and storage values. The scanner requests the address sent by the form and
             saves a reduced version. Check the report before sharing it. Redaction can miss sensitive details.

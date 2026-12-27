@@ -1,9 +1,9 @@
 /**
  * Persistence-boundary redaction and digest helpers for ScanReportV3.
  *
- * Guarantees that nothing persisted to disk, R2, D1, or shared JSON responses
- * contains query strings, fragments, URL credentials, visitor emails/tokens,
- * cookie values, storage values, or active probe sentinels.
+ * Strip credentials, parameters, recognized identifiers, values and active
+ * probe sentinels before writing. An arbitrary path can still carry private
+ * text. Keep the pre-visit warning and use non-sensitive public URLs only.
  */
 
 import { sha256Hex } from "../sha256";
@@ -68,6 +68,7 @@ const PRESERVED_ASSET_EXTENSIONS = new Set([
 ]);
 const VALID_GCS_RE = /^G1[01-][01-]$/;
 const URL_IN_PROSE_RE = /(?:https?|wss?):\/\/[^\s"'<>]+/gi;
+const RELATIVE_PATH_RE = /(?<![\w:/])\/(?!\/)[^\s"'<>]+/g;
 const PRIVATE_KEY_BOUNDARY = /-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/i;
 const KNOWN_SECRET_PATTERNS = [
   /AKIA[0-9A-Z]{16}/,
@@ -152,10 +153,7 @@ export function redactUrlV3(raw: string, sentinels: readonly string[] = []): str
     const segments = rawSegments.slice(0, MAX_PATH_SEGMENTS + 1);
     const origin = `${parsed.protocol}//${host}${port}`;
     if (segments.some(containsKeyBoundary)) return `${origin}/[redacted-token]`;
-    const lastIndex = segments.length - 1;
-    const cleaned = segments.map((segment, index) =>
-      redactPathSegment(segment, sentinels, !pathTruncated && index === lastIndex)
-    );
+    const cleaned = redactSegments(segments, sentinels, !pathTruncated);
     let pathname = cleaned.join("/");
     if (!pathname.startsWith("/")) pathname = `/${pathname}`;
     const result = `${origin}${pathname}`;
@@ -242,6 +240,43 @@ function containsKeyBoundary(segment: string): boolean {
     PRIVATE_KEY_BOUNDARY.test(decodePathSegmentForInspection(segment));
 }
 
+// Date-shaped components are intentionally masked even in article URLs.
+// A bare number can also be an asset build or a public product identifier.
+// Short or unformatted values require an identity-bearing route label.
+const YEAR_FIRST = /(?:19|20)\d\d[-./_](?:0[1-9]|1[012])[-./_](?:0[1-9]|[12]\d|3[01])/;
+const YEAR_LAST = /(?:0[1-9]|[12]\d|3[01])[-./_](?:0[1-9]|[12]\d|3[01])[-./_](?:19|20)\d\d/;
+const FORMATTED_ID = /\d{3}[-. ]\d{2}[-. ]\d{4}/;
+const PHONE = /(?:\+?1[. -]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])\d{3}[ .-]\d{4}/;
+const PATH_ID = new RegExp("(?<![0-9])(?:" + [YEAR_FIRST, YEAR_LAST, FORMATTED_ID, PHONE]
+  .map(r => r.source).join("|") + ")(?![0-9])");
+const ID_LABEL = /^(?:patients?|persons?|people|members?|users?|u|profile|customer|account|case|claim|record|name|full-name|id|email|dob|ssn|phone|tel|address)$/i;
+const ROUTE_WORD = /^(?:id|profile|settings|preferences|privacy|login|logout|register|help|index\.html)$/i;
+const EMBEDDED_ID = /(?:^|[\/;?&])(?:patients?|persons?|people|members?|users?|profile|customer|account|case|claim|record|name|full-name|id|email|dob|ssn|phone|tel|address)[/=][^/]/i;
+
+function redactSegments(segments: string[], sentinels: readonly string[], terminal: boolean) {
+  const pieces = segments.map(seg => seg.length > MAX_INSPECTION_CHARS ? "" :
+    seg.includes("%") ? decodePathSegmentForInspection(seg) : seg);
+  let through = -1;
+  return segments.map((segment, i) => {
+    const part = pieces[i];
+    // An embedded absolute address can carry its own private route. Stop
+    // at the scheme, including when its slashes were decoded separately.
+    if (/^(?:https?|wss?):$/i.test(part)) {
+      const nested = pieces.slice(i).join("/");
+      if (PATH_ID.test(nested) || EMBEDDED_ID.test(nested)) through = pieces.length;
+    }
+    const personal = i > 0 && ID_LABEL.test(pieces[i - 1]);
+    // Ordinary year/month/day directories are common in static assets.
+    if (personal && i + 2 < pieces.length && /^\d{2,4}$/.test(part) && /^\d\d$/.test(pieces[i + 1]) &&
+      /^\d{2,4}$/.test(pieces[i + 2]) && PATH_ID.test(pieces.slice(i, i + 3).join("/"))) through = i + 2;
+    const value = redactPathSegment(segment, sentinels, terminal && i === segments.length - 1);
+    if (i <= through) return "[redacted-token]";
+    if (!part || /^\[(?:redacted-(?:email|token|sentinel)|truncated)\]$/.test(value)) return value;
+    return (personal && !ROUTE_WORD.test(part)) || /^[@~][\p{L}\d]/u.test(part)
+      ? "[redacted-token]" : value;
+  });
+}
+
 function redactPathSegment(segment: string, sentinels: readonly string[] = [], isTerminal = false): string {
   const clean = redactSegmentContents(segment, sentinels, isTerminal);
   return clean.length > 96 ? `${clean.slice(0, 64)}[truncated]` : clean;
@@ -283,6 +318,7 @@ function redactSegmentContents(segment: string, sentinels: readonly string[], is
     return "[redacted-email]";
   }
   if (
+    PATH_ID.test(decoded) || EMBEDDED_ID.test(decoded) || /^[A-Z]\d{7}$/.test(decoded) ||
     JWT_EMBEDDED.test(decoded) ||
     UUID_EMBEDDED.test(decoded) ||
     KNOWN_SECRET_TEST_RE.test(decoded) ||
@@ -336,7 +372,7 @@ function redactCookiePath(rawPath: string, sentinels: readonly string[] = []): s
   const base = rawPath.split(/[?#]/, 1)[0].replace(/^\//, "");
   const segments = base.split("/", MAX_PATH_SEGMENTS + 1);
   if (segments.some(containsKeyBoundary)) return "/[redacted-token]";
-  const cleaned = segments.map(seg => redactPathSegment(seg, sentinels));
+  const cleaned = redactSegments(segments, sentinels, false);
   const path = "/" + cleaned.join("/");
   if (segments.length <= MAX_PATH_SEGMENTS && path.length <= 128) return path;
   const suffix = "/[truncated]";
@@ -365,9 +401,15 @@ function redactProseString(text: string, maxLen = 400, sentinels: readonly strin
     const core = trailing ? raw.slice(0, -trailing.length) : raw;
     return `${redactUrlV3(core, sentinels)}${trailing}`;
   });
-  const tokensCleaned = urlsCleaned.includes("eyJ")
-    ? urlsCleaned.replace(JWT_EMBEDDED_GLOBAL, "[redacted-token]")
-    : urlsCleaned;
+  // Metadata can include a relative redirect or caller path. The lookbehind
+  // keeps already processed absolute addresses out of this second pass.
+  const pathsCleaned = urlsCleaned.replace(RELATIVE_PATH_RE, path => {
+    const candidate = decodePathSegmentForInspection(path);
+    return PATH_ID.test(candidate) || EMBEDDED_ID.test(candidate) ? "[redacted-token]" : path;
+  });
+  const tokensCleaned = pathsCleaned.includes("eyJ")
+    ? pathsCleaned.replace(JWT_EMBEDDED_GLOBAL, "[redacted-token]")
+    : pathsCleaned;
   const secretsCleaned = KNOWN_SECRET_TEST_RE.test(tokensCleaned)
     ? tokensCleaned.replace(KNOWN_SECRET_GLOBAL_RE, "[redacted-token]")
     : tokensCleaned;
