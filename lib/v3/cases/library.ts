@@ -20,6 +20,9 @@ export function publicEdition(): Library {
   const values = new Map<string, object>();
   function share<T extends object>(value: T): T {
     const key = JSON.stringify(value);
+    // The serialized path to an earlier question can cost over 100 bytes.
+    // Empty arrays and short lists are cheaper to repeat.
+    if (key.length < 120) return value;
     const seen = values.get(key);
     if (seen) return seen as T;
     values.set(key, value);
