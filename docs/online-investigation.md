@@ -87,7 +87,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted studies from `sbl-online/2` through `sbl-online/9` include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/10` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -322,14 +322,19 @@ their page-label comparison and cannot establish a verified scanner region.
 
 ## Reading a version 10 study
 
-The reader and receipt verifier accept `sbl-online/10`. Submission stays
-on version 9 until this reader has been verified in production. A later
-writer can recognize a DNT clause ending in “on the site” as well as “on
-the website”. This can select a previously budgeted DNT follow-up or
+New plans use `sbl-online/10`. The reader and receipt verifier still
+accept earlier files. Version 10 recognizes a DNT clause ending in
+“on the site” as well as “on the website”. This can select a previously budgeted DNT follow-up or
 change which other comparison fits. It also recognizes a small set of
 exact sentences about GA4 events, page title or location parameters,
 the maximum lifetime of `_ga` and identity. Scope warnings can withhold
-a comparison, including one selected by an older reader.
+a comparison, including one selected by an older reader. A fictional
+service named in a distant paragraph can disqualify the entire notice
+and remove the follow-up it would have triggered. An app-only heading,
+a limited audience or a competing sentence about sending the same field
+can also withhold a reading. This is a limited set of
+English patterns. A separate paragraph or a different formulation can
+still change the meaning without triggering a warning.
 
 Version 10 keeps the existing document, profile, time, traffic and
 file limits. It collects no additional raw values. Reconstruct the
@@ -338,6 +343,51 @@ protocol and any incomplete or additional visits. Compare like pages,
 conditions and time windows. Never backfill a missed passage or trial
 in an earlier study. To obtain a different measurement, start a new
 authorized study and retain both originals.
+
+### Check a policy passage
+
+Try the [two downloadable policy studies](https://sitebehavior.org/methodology/#policy-examples)
+or open their [offline files and receiver counts](../public/verification/policy-examples-v10.json)
+from the repository. These unsigned examples use a local fixture.
+The sender names are test labels. No visitor or real vendor took part.
+
+In the report, open **Site statements**. Read the quote, study date,
+page and applicable condition together. Follow **Inspect the supporting
+row** to see the actual request, script response or lifetime. A listed
+site, an attempted request, a response and a server record are different
+kinds of evidence. Check the source against the original study and
+[verify its receipt](#verify-the-scanner-receipt) separately.
+
+For example, an exact prohibition on sending page titles to Google
+Analytics can be tested against a page-owned GA4 request carrying a
+nonempty title parameter and a 2xx response at the named destination.
+The parameter could contain a placeholder. A relay leaves the recipient
+uncertain. A blocked attempt is visible even though it had no successful
+response. A missing or opaque recording leaves the comparison open.
+
+- For refusal, compare the start of each event with the recorded choice
+  and confirmation. Check analytics state after confirmation and again
+  on reopening. A reply after confirmation can belong to an earlier request.
+- For a cookie maximum, compare the remaining `_ga` lifetime at the closing
+  snapshot. Allow one second for rounding. Original lifetime, renewal and
+  server retention are separate questions.
+- A signal comparison needs the same script route in matching rounds,
+  pages and order with the signal observed. An ad event alone cannot
+  identify a script. A response cannot establish execution or purpose.
+
+**Check a policy copy** accepts up to 120,000 characters of plain text
+in the tab. Use blank lines between paragraphs. A normalized full-text
+match can confirm the captured passage in that copy. A partial match
+cannot. A version, region, translation or exception can change the
+meaning. A missing sentence can also mean the reader did not recognize
+the wording. Inspect the page and linked documents yourself.
+
+Use **Review or challenge this comparison** to mark a reading as
+inconclusive in this view. Changing or clearing the copy resets the
+copy check. Neither operation edits the study or its downloads. Keep
+your objection separately in a private case note. The
+[local checker](private-evidence.md#check-one-statement) reproduces the
+built-in reading without a browser or external service.
 
 ## Reading a version 9 study
 

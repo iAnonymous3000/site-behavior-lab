@@ -74,6 +74,53 @@ Obtain expected values separately from the files under review.
   software producing an interpretation can change. Record its commit and
   save a digest of the derivative for reproducibility.
 
+## Check one statement
+
+The offline command requires cited disclosure. Its output can identify
+a site, a date, quoted text and supporting rows. Treat it as private.
+Use the file pin and key options above when available.
+
+```sh
+node bin/sbl.mjs check public/verification/policy-direct-v10.json --disclosure cited --study 1
+node bin/sbl.mjs check public/verification/policy-direct-v10.json --disclosure cited --study 1 --passage statement-D2.2 --test field
+```
+
+These examples use the [direct synthetic notice](../public/verification/policy-direct-v10.json).
+The field check finds a page-title parameter and a 204 response. Open
+the [qualified study](../public/verification/policy-qualified-v10.json)
+and list its passages again. The page-title sentence now appears as
+`scope-D2.W2` with test `scope`. The last paragraph describes a fictional
+service. All four passages stay out of the comparison even with a
+matching copy. The response remains in the visit evidence.
+
+The first command lists the available pairs of passage ID and test.
+Use an exact pair from your file in the second command. For a case,
+select the study by its one-based number. An empty list means no check
+was available. It establishes nothing about what the site promised.
+
+`sbl-claim/1` binds each result to the study digest, protocol, document
+path and normalized text digest, quotation, recorded passage and context
+anchors where available, and pointers into the original. Resolve pointers
+against the study envelope. The first direct observation points to the
+matching request, flow or closing snapshot. A result lists at most 24
+distinct supporting pointers and counts omissions. Check all measured
+slots, including failed and unavailable ones.
+
+| Status | Interpretation |
+|---|---|
+| `conditional-conflict` | A direct observation fits an exact prohibition under the named assumption. Check the scope, field and counterevidence. |
+| `observed` | A related observation was recorded. Its meaning can remain open. |
+| `not-observed` | No qualifying response was recorded in the covered window. Check attempts and other pages. |
+| `inconclusive` | A condition, scope or required observation is uncertain. |
+| `not-tested` | The required trial was outside this study. |
+| `outside` | The question requires information such as operator records. |
+
+This is a reproducible reading of the selected evidence. Source identity,
+meaning and legal conclusions require separate review. User-supplied
+policy copies, challenges and private notes remain outside the checker.
+[Review the passage in the browser](online-investigation.md#check-a-policy-passage)
+to compare a copy and challenge an interpretation locally.
+
 ### Reading the JSON
 
 Validate `sbl-investigation-findings/1` against the
@@ -154,6 +201,44 @@ combining accent.
 The canonical form has 97 bytes. Its digest is
 `9593d79185d92ff2aa8a105e135cb8c8ba3eaf2c6334657a36bb6d860206b85e`.
 
+## Ask an assistant to find a passage
+
+For navigation, use the restricted local MCP mode. The assistant can
+identify a passage. Open the actual reading in the Lab. In a
+[synthetic comparison](../research/v3-fieldwork/README.md#synthetic-interpretation-rehearsal),
+one assisted answer turned an unresolved question about scope into a
+claim that nothing was observed.
+
+```sh
+node bin/sbl.mjs evidence-mcp public/verification/policy-direct-v10.json --disclosure references
+```
+
+This mode offers two tools. `overview` lists study numbers, passage IDs
+and test categories. `locate` takes an exact listed combination and
+returns that reference. It cannot return a quote, hostname, digest,
+traffic, measured answer or note. The list still reveals counts, topics
+and whether some passages require a scope review. The client may know
+the input filename. Keep the file, your question and the configuration
+local and choose a client without other file or network access.
+
+For example, ask for the reference concerning an analytics field.
+On the direct example, `locate` accepts
+`{"study":1,"passage":"statement-D2.2","test":"field"}`. Open
+**Site statements** and inspect D2.2, or run the local
+[check command](#check-one-statement). A valid reference can point
+to the wrong question. Verify the selected file, study, quote and test
+before using it. If a check is missing or several checks could apply,
+keep the question open.
+
+When building a client, keep the selected file and its expected digest
+in trusted local state. Match a proposed reference to the user's
+selection. Resolve the result against the same pinned file
+(`--expected-sha256`) in a separate, local viewer. Display the original
+status, citation, assumption, counterevidence and limits together.
+Reject extra arguments, a different question or an unknown selection.
+The model receives no authority to supply a finding. Other clients
+can still invent text, so verify any summary against the original.
+
 ## Read a selected file through MCP
 
 For a compatible client with a local
@@ -177,12 +262,16 @@ only that view. Use the same pin options as above. Start a new process
 to select a different file. Cited data requires `--disclosure cited` on
 startup. A client cannot change the selection, read a path or issue a visit.
 A cloud-backed client can still transmit the results or process configuration.
-Use a trusted, offline client to keep everything local.
+Use a trusted, offline client to keep everything local. Prefer
+[passage references](#ask-an-assistant-to-find-a-passage) when the
+client only needs to point to the right check. The broader modes below
+reveal more of the file.
 
 | Tool | Arguments | Result |
 |---|---|---|
 | `overview` | `{}` | Study numbers, disclosure, limits, source status and section sizes |
 | `read_section` | `{"study":1,"section":"counts","offset":0}` | Follow `nextOffset` to null. Sections also include `checks`, `visits`, `statements`, `questions`, `traces`, `documents` and `next`. |
+| `check_claim` | `{"study":1,"passage":"statement-D2.2","test":"field"}` | Cited only. Use the exact pair listed for the study in `overview`. Returns a precomputed check with evidence pointers. |
 | `compare` | `{}` | Paired checks for consecutive studies, including withheld results |
 | `propose` | `{"topic":"signals"}` | A topic-only link to a review page. Also accepts `policy`, `refusal` or `markers`. |
 

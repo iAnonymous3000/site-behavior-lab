@@ -1,5 +1,6 @@
 """Counterexamples for the public offline reader. No network or writes."""
 import gzip
+from hashlib import sha256
 import json
 import runpy
 import unittest
@@ -45,6 +46,52 @@ class Counterexamples(unittest.TestCase):
     def test_changed_request(self):
         self.case["scenarios"][0]["receiver"]["rows"][0]["tag"] += 1
         self.rejects("locations of missing events")
+
+
+class PolicyCounterexamples(unittest.TestCase):
+    def setUp(self):
+        directory = here.parent / "public/verification"
+        example_file = directory / "policy-examples-v10.json"
+        self.examples = json.loads(example_file.read_bytes())["examples"]
+        self.original = (directory / "policy-direct-v10.json").read_bytes()
+
+    def test_both_examples(self):
+        directory = here.parent / "public/verification"
+        for example in self.examples:
+            raw = (directory / example["file"]).read_bytes()
+            titles = 11 if example["id"] == "direct" else 9
+            self.assertEqual(reader["recount_notice"](example, raw)["titles"], titles)
+
+    def test_qualified_study_loses_footer_reference(self):
+        example = self.examples[1]
+        source = json.loads((here.parent / "public/verification" / example["file"]).read_bytes())
+        source["evidence"]["discovery"][1]["visit"]["notice"]["withheld"][0]["context"]["block"] = 1
+        changed = json.dumps(source).encode()
+        example["sha256"] = sha256(changed).hexdigest()
+        with self.assertRaisesRegex(SystemExit, "policy scope"):
+            reader["recount_notice"](example, changed)
+
+    def test_direct_study_loses_diagnostic_pair(self):
+        source = json.loads(self.original)
+        source["evidence"]["profiles"][-1]["round"] = 2
+        changed = json.dumps(source).encode()
+        self.examples[0]["sha256"] = sha256(changed).hexdigest()
+        with self.assertRaisesRegex(SystemExit, "policy follow-up"):
+            reader["recount_notice"](self.examples[0], changed)
+
+    def test_mismatched_text(self):
+        self.examples[0]["notice"] = self.examples[1]["notice"]
+        with self.assertRaisesRegex(SystemExit, "notice digest"):
+            reader["recount_notice"](self.examples[0], self.original)
+
+    def test_changed_response_count(self):
+        self.examples[0]["receiver"][0]["titles"] = 0
+        with self.assertRaisesRegex(SystemExit, "policy receiver"):
+            reader["recount_notice"](self.examples[0], self.original)
+
+    def test_wrong_file(self):
+        with self.assertRaisesRegex(SystemExit, "policy study bytes"):
+            reader["recount_notice"](self.examples[1], self.original)
 
 
 if __name__ == "__main__":

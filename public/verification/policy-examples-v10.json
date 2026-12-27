@@ -1,0 +1,224 @@
+{
+  "format": "sbl-policy-examples/1",
+  "scope": "Unsigned synthetic studies. All requests and receiver counts are from local fixtures. No field accuracy claim.",
+  "sourceRevision": "c2a88d51f09b44d7624617fcd0cd646ea8522a05",
+  "fixtureScript": "scripts/rehearse-online-investigation.mjs",
+  "fixtureSha256": "4362823df0d709eddc596054882cfaa1a8230d1b47a175a62ee950351e16e46b",
+  "protocol": "sbl-online/10",
+  "examples": [
+    {
+      "id": "direct",
+      "file": "policy-direct-v10.json",
+      "sha256": "c21582c6702c4e886fef2cd70f55103b664bd52cb2edaecad7e97f3b42d4038f",
+      "notice": "Website privacy policy\n\nIf “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the site.\n\nWe never send page titles to Google Analytics.\n\nThe _ga cookie expires within 12 days.\n\nWe never use Google Analytics to identify you.\n\nThis is a controlled public information page for this service. All requests stay in the local test.",
+      "receiver": [
+        {
+          "visit": 1,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 2,
+          "home": 0,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 0,
+          "pageViews": 0,
+          "titles": 0
+        },
+        {
+          "visit": 3,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 4,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 5,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 6,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 7,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 8,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 9,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 10,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 11,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 12,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        }
+      ]
+    },
+    {
+      "id": "qualified",
+      "file": "policy-qualified-v10.json",
+      "sha256": "c5bf6169d59746c2cbe1a06b43fcaad1b02bacba8e82f9850dea2a95d8901baf",
+      "notice": "Website privacy policy\n\nIf “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the site.\n\nWe never send page titles to Google Analytics.\n\nThe _ga cookie expires within 12 days.\n\nWe never use Google Analytics to identify you.\n\nThis is a controlled public information page for a fictional service. All requests stay in the local test.",
+      "receiver": [
+        {
+          "visit": 1,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 2,
+          "home": 0,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 0,
+          "pageViews": 0,
+          "titles": 0
+        },
+        {
+          "visit": 3,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 4,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 5,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 6,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 7,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 8,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 9,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 10,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        }
+      ]
+    }
+  ]
+}

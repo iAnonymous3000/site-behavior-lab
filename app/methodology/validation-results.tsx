@@ -5,7 +5,7 @@ import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger
 import { sitePagesBasePath } from "@/lib/site-url";
 import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay } from "./validation-data";
+import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -86,6 +86,7 @@ function ControlledChecks() {
   const online = onlineSample();
   const prior = previousOnlineSample();
   const replay = receiverReplay();
+  const policy = policyExamples();
   const { core, extensions } = currentReplay();
   const visits = sample.pairs.flatMap(p => p.visits);
   const received = visits.reduce((n, v) => n + v.received, 0);
@@ -119,7 +120,7 @@ function ControlledChecks() {
         Launch order and elapsed times can vary.</p>
     </details>
     <h3>Did the online investigation record what reached the test server?</h3>
-    <p>Current collector · <code>{replay.producer}</code>. Latest saved replay · <code>{replay.latestReplay}</code>.
+    <p>Current collector · <code>{replay.producer}</code>. Latest core replay · <code>{replay.latestReplay}</code>.
       The 13 core scenarios used {core.visits} controlled visits per run.</p>
     <ul>{[prior, online, core].map(run => <li key={run.protocol}>
       <code>{run.protocol}</code> · <strong>{run.observed.pageViews} of {run.received.pageViews} page views</strong> recorded ·{" "}
@@ -149,6 +150,37 @@ function ControlledChecks() {
         <code>python3 -I -S verify-receiver-samples.py .</code> It checks the file digests,
         then compares each visit offline. This checks the recorded counts.
         It cannot establish that the collector captured every event.</p>
+    </details>
+    <h3 id="policy-examples">How can I check a policy finding myself?</h3>
+    <p>These two unsigned <code>{policy.protocol}</code> studies use an invented website. All requests
+      stayed on the test machine. The same page sent a title field and set a cookie in both studies.
+      The final paragraph changes who the notice describes.</p>
+    <p>Download one study. In <a href={sitePagesBasePath() + "/investigate/"}>Investigate</a>, choose <strong>Open report</strong>,
+      then <strong>Site statements</strong>. In the first study, look for two possible conflicts.
+      Inspect the request for the page title and the lifetime of the cookie. The second notice describes
+      a fictional service. Its text matches the recorded copy, but none of its four statements can be
+      applied to this visit. Neither study can tell us how the operator uses identity data.</p>
+    {policy.examples.map((entry, i) => <details className="method-repeats" key={entry.id}>
+      <summary>{i ? "2 · Notice with a qualification" : "1 · Direct notice"}</summary>
+      <nav className="method-links" aria-label={i ? "Qualified policy study" : "Direct policy study"}>
+        <a href={new URL(entry.url).pathname} download>Download {i ? "qualified" : "direct"} study
+          {" "}· JSON ({Math.ceil(entry.bytes / 1024)} KiB)</a>
+      </nav>
+      <p>Copy the text below into <strong>Check a policy copy</strong>. Select document D2.</p>
+      <blockquote>{entry.notice.split("\n\n").map(line => <p key={line}>{line}</p>)}</blockquote>
+    </details>)}
+    <p><a download href={new URL(policy.counterUrl).pathname}>Download both notice texts, study digests and
+      server counts (JSON)</a>. The server counted requests. The remaining cookie lifetime comes from the browser.</p>
+    <details className="method-repeats">
+      <summary>Check all 22 visits independently</summary>
+      <p>The server counts match on the ten visits shared by both studies. The first notice prompted
+        two extra visits. That report compares three default visits with three Do Not Track visits.</p>
+      <p>Save the two studies, the counts and the{" "}
+        <a href={`https://github.com/iAnonymous3000/site-behavior-lab/blob/${policy.sourceRevision}/scripts/verify-receiver-samples.py`}
+          rel="noreferrer">Python verifier at the recording revision</a> in the same directory. Run</p>
+      <p><code>python3 -I -S verify-receiver-samples.py --policy {policy.sha256} .</code></p>
+      <p>This checks the saved rows and text against the published digests. Only the test server can
+        confirm what it received. A recorded response cannot establish what a company kept.</p>
     </details>
   </>;
 }

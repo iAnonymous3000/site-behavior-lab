@@ -204,6 +204,8 @@ export function InspectionDesk({ example: packed, base = "", rows, edition }: {
           Private cases up to {CASE_LIMIT / 1024 ** 2} MiB. You can disconnect after the page loads.</div>
         <details className={s.guide}>
           <summary>How to get a file</summary>
+          {!saved && !searching && !busy && <p>To practice without visiting a target site,{" "}
+            <a href={base + "/methodology/#policy-examples"}>download two synthetic policy studies</a>.</p>}
           <p>Save the evidence JSON after an online investigation or download a v3 report. Opening a file here makes no visit or upload.
             Treat it as sensitive even after redaction.</p>
           <p>For script activity, use a trusted local checkout with Chromium installed. Run this command with a public

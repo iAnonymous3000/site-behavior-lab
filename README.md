@@ -62,6 +62,15 @@ after this page loads. Trace findings back to the
 and notes in a private case. [Practice checking a finding](https://sitebehavior.org/investigate/verify/)
 or [connect an assistant](docs/public-evidence.md) to the public evidence only.
 
+**Can you check a policy promise?** Try [two synthetic studies](https://sitebehavior.org/methodology/#policy-examples).
+Open each file in Investigate and choose **Site statements**. The same
+page-title response calls for a different reading when the notice describes
+a fictional service. You can inspect the request, question the scope and
+[repeat a check locally](docs/private-evidence.md#check-one-statement)
+with `sbl check` or the read-only `check_claim` tool. No model is required.
+An assistant can [find a passage by reference](docs/private-evidence.md#ask-an-assistant-to-find-a-passage)
+without receiving the site, text or finding from the connector.
+
 **What changed after a visitor declined Analytics?** Explore the
 [Mozilla case study](https://sitebehavior.org/investigate/mozilla/) or run
 `node scripts/verify-mozilla-study.mjs` from this checkout. The verifier
@@ -150,8 +159,8 @@ a new scan.
    error rates remain unmeasured. Our [December 17 repeat visits](research/v3-fieldwork/README.md#december-17-2026-results)
    show how request counts and third-party domains varied on a fixed
    sample. The [local controls](docs/post-rc1-checks.md) test the scanner
-   against known page behavior. You can also [replay two sets of browser
-   and receiver records](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
+   against known page behavior. You can also [replay browser visits
+   against the server counts in four archives](research/investigation-evaluation.md#replay-the-saved-receiver-observations-offline)
    offline to see which requests the scanner missed.
 
 For each limit, the [catalog page](https://sitebehavior.org/catalog/) says

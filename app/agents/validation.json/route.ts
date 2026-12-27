@@ -1,4 +1,4 @@
-import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay } from "@/app/methodology/validation-data";
+import { publishedCoverage, controlledSample, currentReplay, onlineSample, previousOnlineSample, receiverReplay, policyExamples } from "@/app/methodology/validation-data";
 import { siteUrl } from "@/lib/site-url";
 import { evaluateV3Detectors } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
@@ -9,6 +9,7 @@ export const dynamic = "force-static";
 // scanner separately. Constructed messages never enter the site denominators.
 export function GET(): Response {
   const publication = publishedCoverage();
+  const policy = policyExamples();
   return Response.json({
     schema: "sbl-validation/1",
     methodology: siteUrl("/methodology/#validation"),
@@ -20,6 +21,7 @@ export function GET(): Response {
     // Keep the v1 fields above pinned to the original December 25 and 26 comparisons.
     receiverReplay: receiverReplay(),
     replayResults: currentReplay(),
+    policyExamples: { ...policy, examples: policy.examples.map(({ id, url, sha256, bytes }) => ({ id, url, sha256, bytes })) },
     fieldAccuracy: null,
     limits: [
       "No independent field labels. Do not infer accuracy from coverage or repeatability.",

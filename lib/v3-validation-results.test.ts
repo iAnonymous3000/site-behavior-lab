@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import React from "react";
 import { ONLINE_VERSION } from "./v3/online/protocol";
+import { claimChecks } from "./v3/online/claim-check";
+import { checkCopy } from "./v3/cases/snapshot";
 import { analyze } from "./v3/online/analysis";
 import { openDownload } from "./v3/online/evidence";
 import { summarizeRepeatabilitySnapshot } from "./v3-repeatability-snapshot";
@@ -227,6 +229,7 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes("After a 2-second wait · 0 of 8 visits"));
   assert.ok(html.includes("After a 3-second wait · 8 of 8 visits"));
   assert.ok(html.includes("4.5 seconds"));
+  for (const name of ["direct", "qualified", "examples"]) assert.ok(html.includes("policy-" + name + "-v10.json"));
   assert.ok(html.includes("verify-receiver-samples.py"));
   assert.ok(html.includes("receiver-2026-12-26-v9.json.gz"));
   assert.ok(html.includes("receiver-2026-12-26-v9-extensions.json.gz"));
@@ -283,4 +286,77 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(changed.includes(`${controls.length - 1} of ${controls.length} examples`));
   assert.ok(changed.includes("recorded 7 complete network logs. Only 5 visits"));
   assert.ok(changed.includes("read 3 policies. Only 2 visits"));
+});
+
+test("the two policy examples bind the exact text, receiver counts and reader answers to the public studies", async () => {
+  const route = loadTsxModule<{ GET(): Response }>("app/agents/validation.json/route.ts");
+  const { policyExamples: index } = await route.GET().json();
+  const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const manifest = readFileSync("public/verification/policy-examples-v10.json");
+  assert.equal(index.sha256, digest(manifest));
+  assert.equal(index.protocol, "sbl-online/10");
+  assert.match(index.sourceRevision, /^[0-9a-f]{40}$/);
+  assert.ok(index.counterUrl.endsWith("/verification/policy-examples-v10.json"));
+  const entries = JSON.parse(manifest.toString()).examples;
+  assert.equal(entries.length, 2);
+  assert.equal(index.examples.length, 2);
+  assert.deepEqual(entries[0].receiver.slice(0, 10), entries[1].receiver);
+  assert.equal(entries[0].notice.replace("this service.", "a fictional service."), entries[1].notice);
+  for (const [i, example] of entries.entries()) {
+    const item = index.examples[i];
+    const qualified = !!i;
+    assert.equal(item.id, qualified ? "qualified" : "direct");
+    assert.equal(example.file, "policy-" + item.id + "-v10.json");
+    assert.ok(item.url.endsWith("/verification/" + example.file));
+    assert.ok(!("notice" in item));
+    const data = readFileSync("public/verification/" + example.file);
+    assert.equal(item.sha256, digest(data));
+    assert.equal(item.bytes, data.length);
+    const raw = data.toString("utf8");
+    assert.doesNotMatch(raw, /fixture-secret|1903376424|238572|1436613790|\/Users\/|127\.0\.0\.1|@|[?&]dt=/);
+    const study = await openDownload(raw);
+    assert.equal(study.evidence.origin, "https://example.org");
+    assert.equal(study.evidence.intent.version, index.protocol);
+    assert.ok(!study.receipt);
+    const report = analyze(study);
+    const checks = claimChecks(study, report);
+    const copy = checkCopy(study, 2, example.notice, checks);
+    assert.equal(copy.match, "normalized");
+    assert.equal(copy.verified.length, qualified ? 0 : 4);
+    assert.equal(checkCopy(study, 2, entries[1 - i].notice, checks).verified.length, 0);
+    assert.deepEqual(Object.fromEntries(checks.map(c => [c.kind, c.status])), {
+      "ga-field": qualified ? "inconclusive" : "conditional-conflict",
+      "ga-expiry": qualified ? "inconclusive" : "conditional-conflict",
+      "dnt-ads": qualified ? "inconclusive" : "observed", "identity-use": qualified ? "inconclusive" : "outside"
+    });
+    assert.equal(report.all.some(s => s.diagnostic), false);
+    if (qualified) {
+      assert.ok(checks.every(c => c.test === "scope" && c.document.context.block === 6));
+      assert.equal(report.headline.key, "baseline");
+      assert.ok(!report.flagged);
+    } else {
+      assert.equal(report.headline.key, "dnt-ads");
+      const signal = checks.find(c => c.kind === "dnt-ads")!;
+      assert.deepEqual(signal.measured.map(m => [m.yes, m.tested, m.planned]), [[3, 3, 3], [3, 3, 3], [0, 3, 3]]);
+    }
+    assert.equal(report.all.length, qualified ? 10 : 12);
+    assert.equal(example.receiver.length, report.all.length);
+    for (const [j, sample] of report.all.entries()) {
+      assert.ok(sample.usable && sample.visit);
+      const v = sample.visit;
+      const requests = v.observed.requests;
+      const matched = requests.filter(r => r.kind === "ga4" && r.owner === "page" && r.delivery === "response" && r.status === 204);
+      const doc = requests.find(r => r.kind === "document")!;
+      assert.deepEqual(example.receiver[j], {
+        visit: j + 1, home: +(v.document === "entry"), dnt: +(doc.wire?.dnt === true), gpc: +(doc.wire?.gpc === true),
+        tag: v.detail!.review!.flows.filter(f => f.route === "google-ads-tag" && f.status === 200).length,
+        pageViews: matched.filter(r => r.events.includes("page_view")).length,
+        titles: matched.filter(r => r.fields.includes("page-title")).length
+      });
+      if (v.document === "entry") {
+        assert.equal(matched.length, 1);
+        assert.ok(v.observed.after!.ttl.ga! > 12 * 86400 + 1);
+      }
+    }
+  }
 });

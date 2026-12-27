@@ -7,6 +7,20 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- New online plans use `sbl-online/10`. An additional Do Not Track
+  wording can select a different follow-up within the existing budget.
+  A disclaimer about a fictional service can withhold all passages
+  and remove the follow-up they would have selected. Earlier studies
+  retain their own discovery and visit schedule.
+- [Check a policy passage](docs/online-investigation.md#check-a-policy-passage)
+  against recorded rows, challenge its scope in the tab, and reproduce
+  the built-in reading through [`sbl check` or `check_claim`](docs/private-evidence.md#check-one-statement).
+  Reduced copies exclude quoted text and site identifiers.
+- [Passage references](docs/private-evidence.md#ask-an-assistant-to-find-a-passage)
+  let a local client locate a check by study, passage and test category
+  while keeping the evidence and interpretation with the investigator.
+- [Controlled comparisons](research/v3-fieldwork/README.md#synthetic-interpretation-rehearsal)
+  record both model errors and the limitations of automatic interpretation.
 - [Scanner `sbl-v3.39.0`](docs/limitations.md#reading-a-v339-visit) masks
   additional date, phone and identifier shapes and identity-labelled paths.
   Earlier evidence stays bound to its stored bytes.

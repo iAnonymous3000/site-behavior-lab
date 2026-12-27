@@ -572,7 +572,7 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   await page.waitForFunction(() => document.activeElement?.id === "site-statements");
   const article = page.locator('[id="passage-D2.1"]');
   const status = article.getByRole("status");
-  await article.getByText("Matching browser observation", { exact: true }).waitFor();
+  await article.getByText("Browser observation recorded", { exact: true }).waitFor();
   await article.getByText("Inspect the supporting row", { exact: true }).press("Enter");
   const direct = article.getByRole("region", { name: "Supporting row for statement-D2.1" });
   assert.equal(JSON.parse(await direct.innerText()).route, "google-ads-tag");
@@ -585,7 +585,7 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   assert.equal(await reason.inputValue(), "scope");
   assert.match(await status.innerText(), /Inconclusive.*questioned/);
   await reason.selectOption("");
-  assert.match(await status.innerText(), /Matching browser/);
+  assert.match(await status.innerText(), /Browser observation recorded/);
   const copy = page.getByLabel("Policy text", { exact: true });
   await page.getByText("Check a policy copy against the recorded text", { exact: true }).press("Enter");
   await copy.fill(file.evidence.discovery[1].visit.notice.statements[0].quote);
@@ -605,10 +605,10 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
   await page.emulateMedia({ media: "screen" });
   const exported = (await save("Save report")).toString();
   assert.doesNotMatch(exported, /withheld-private-fixture/);
-  assert.match(exported, /Matching browser observation/);
+  assert.match(exported, /Browser observation recorded/);
   assert.deepEqual(JSON.parse((await save("Save evidence JSON")).toString()), file);
   await button("Clear copy and result").press("Enter");
   assert.equal(await copy.inputValue(), "");
-  assert.match(await status.innerText(), /Matching browser/);
+  assert.match(await status.innerText(), /Browser observation recorded/);
   await page.setViewportSize(zoom);
 }

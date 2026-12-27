@@ -180,7 +180,7 @@ export function claimChecks(bundle: Bundle, report: Analysis) {
 export type Claim = ReturnType<typeof claimChecks>[number];
 export const statusText: Record<Claim["status"], string> = {
   "conditional-conflict": "Possible conflict under the stated assumption",
-  observed: "Matching browser observation", "not-observed": "No match observed in the covered window",
+  observed: "Browser observation recorded", "not-observed": "No match observed in the covered window",
   inconclusive: "Inconclusive", "not-tested": "Not tested", outside: "Outside browser observation"
 };
 

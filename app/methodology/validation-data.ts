@@ -73,3 +73,23 @@ export function currentReplay() {
     sameCoreEvaluator: core.evaluatorSha256 === prior.evaluatorSha256,
     sameFixture: core.fixtureSha256 === prior.fixtureSha256 };
 }
+
+// Preserve these unsigned, closed-fixture originals separately from
+// both the 13-scenario replay and real publications. An agent needs
+// only the identities and links until someone chooses a study.
+export function policyExamples() {
+  const verification = (name: string) => readFileSync(path.join(process.cwd(), "public", "verification", name));
+  const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  const index = "policy-examples-v10.json";
+  const bytes = verification(index);
+  const sha256 = hash(bytes);
+  if (sha256 !== "507bd75457980b1ea88107f1ab436ae9b7d620849c1ebb9fe78d4fd298f2967e") throw new Error("Controlled policy examples changed");
+  const record: typeof import("../../public/verification/policy-examples-v10.json") = JSON.parse(bytes.toString());
+  const examples = record.examples.map(({ id, file, sha256, notice }) => {
+    const study = verification(file);
+    if (hash(study) !== sha256) throw new Error("Controlled policy study changed");
+    return { id, url: siteUrl("/verification/" + file), sha256, bytes: study.length, notice };
+  });
+  return { scope: record.scope, protocol: record.protocol, sourceRevision: record.sourceRevision,
+    counterUrl: siteUrl("/verification/" + index), sha256, examples };
+}

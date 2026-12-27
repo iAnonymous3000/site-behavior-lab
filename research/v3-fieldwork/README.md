@@ -565,7 +565,13 @@ publication, visit-level observations, pointers and elapsed times. The
 unit test rebuilds each plan and replays the **scores**. Repeating the
 actual acquisition requires the loopback server. The private study files
 and original ticket values are excluded. The pointers were checked against
-the corresponding files before publication.
+the corresponding files before publication. A second pass resolved all
+58 page-view pointers in the four original files and reproduced all
+468 scores. The current scorer checks the visit, number and uniqueness
+of pointers in a reduced summary. When the original is present, it
+also requires each pointer to resolve to the expected event and HTTP
+204 on that visit. Changing a reference to a scroll event or a 503
+fails this check. The reduced summary alone cannot prove a row's contents.
 
 | Arm | Family | Positive | Zero | Cache only | Misses | Time |
 |---|---|---:|---:|---:|---:|---:|
@@ -580,3 +586,328 @@ questions. The two arms each used about 0.79 seconds per supported answer,
 with no cloud visits or model calls. No paired gains or losses occurred.
 This is a small rehearsal on one controlled site. There is no estimate of
 field performance or of the speed difference between the methods.
+
+### Repeating the controlled trials with protocol 10
+
+At [the protocol 10 recording revision](https://github.com/iAnonymous3000/site-behavior-lab/commit/c2a88d51f09b44d7624617fcd0cd646ea8522a05),
+we repeated both families with both arms. The 36 new visits reproduced
+the 468 earlier scores, including the 36 receiver-only cache checks.
+All 58 page-view references resolved in the new files. In table order
+the four runs took 85.570, 84.509, 84.498 and 84.770 seconds. These
+families had already been seen. This is a regression check.
+
+## Advice decision rule, registered before simulation
+
+Use `comparison-design.ts` and the seeded helper to compare three
+**hypothetical** procedures on 32,768 sites per family, seed `49fb3014`.
+No external browser sessions, provider calls or model inferences. The
+first arm reports two rounds descriptively. The second adds a fixed
+GPC pair. The third takes the first eligible contrast in order (GPC,
+refusal, both, telemetry) for a new confirmation. Both added pairs
+require a new profile per condition. Reversing the page and arm order
+guards against some order effects. The only effect of the extra pair
+is to confirm or veto the prior selection. No second chance.
+
+Each generated site is shared across all methods. After three discovery
+visits simulate two rounds with default, GPC, DNT, refusal, combined and
+telemetry profiles, then their reverse. The two content pages swap order.
+Choice profiles include the decision and reopening. This simplified
+workload models 39 visits plus at most six more, bounded at 52 visits
+and 720,000 ms. It is not the live scheduler or billing data. A missed
+primary, declined test, missing confirmation or exhausted budget always
+withholds advice. Correlated draws, periodic loads, drift, random and
+uneven activity, page-specific behavior, a late reversal, activity
+between refusal and reopening, silence and true suppression all have
+separate rows. In the positive families the effect is defined to hold
+on both pages for the full post-choice window. Testing only one window
+cannot identify it.
+
+Score one descriptive answer per complete case. It is preserved by all
+arms. Extra correct guidance counts as a gain, wrong guidance as a loss.
+Missing guidance on a positive case counts as a miss. Charge all visits
+and simulated time, including those used for abstentions. Compare
+wrong guidance per case **and** per recommendation. An empty denominator
+has no rate. Use one-sided Hoeffding bounds with a Bonferroni allocation
+of 0.05 across 15 families, three methods and three bounds. The unit is
+an independently generated site within a named family. There is no
+population weighting. Keep the current descriptive reader unless a
+procedure retains all clean positives, gains at least five percentage
+points in the positive families (lower bound), and stays below the
+candidate 2% ceiling (upper bounds, where advice is issued). A
+misleading positive in an explicit counterexample also blocks advice.
+The test never authorizes real visits or changes to the hosted budget.
+
+```sh
+node node_modules/typescript/bin/tsc -p research/v3-fieldwork --outDir .unit-test-dist
+node .unit-test-dist/research/v3-fieldwork/comparison-design.js
+```
+
+### Simulation decision
+
+Keep the descriptive procedure. In the [full replay](comparison-design-2026-12-27.json)
+the clean signal and refusal controls worked with selection. Under
+periodic activity with **no setting effect**, a fixed GPC repeat gave
+misleading guidance in 3,712 of 32,768 cases (11.33%). Selection plus
+fresh confirmation did so in 6,851 (20.91%). A fresh profile can still
+land in the same part of a time cycle. Reversal and post-choice activity
+correctly vetoed guidance. Deadline, decline and missing-profile cases
+lost useful answers. Neither procedure qualifies.
+
+| Procedure | Correct added guidance | Misleading | Missed positive | No guidance | Simulated visits per supported answer | Simulated seconds per supported answer |
+|---|---:|---:|---:|---:|---:|---:|
+| Describe | 0 | 0 | 163,840 | 491,520 | 45.61 | 498.81 |
+| Fixed GPC | 47,055 | 3,955 | 116,785 | 440,510 | 45.03 | 487.77 |
+| Select and confirm | 81,382 | 7,559 | 82,458 | 402,579 | 39.90 | 435.43 |
+
+Each method kept 418,988 complete descriptions. The totals merely sum
+the 15 equal-sized exercises. They are unsuitable for forecasts or
+claims about real websites. The zero in the first row follows from
+issuing no advice. It says nothing about the accuracy of a live scan.
+The executable rules were frozen at SHA-256
+`cb9acdd44d2ed86b86573b7e84f345edf0b644b162c87c7310022ff2fbeea8ec`.
+The generated output SHA-256 is
+`f20d36404e2d2ce1a46e8973fb1fddcf39e29378a75b4277902cff55146510aa`.
+
+## Investigating a quoted policy in Chromium
+
+For the policy check, use the same loopback TLS fixture and guarded
+proxy as the receiver comparison. After compiling the unit tests, choose
+a new private directory and run
+
+```sh
+dir="$(mktemp -d)"
+node scripts/rehearse-online-investigation.mjs "$dir/plain.json" --passages
+node scripts/rehearse-online-investigation.mjs "$dir/example.json" --fictional
+```
+
+Download the [published examples and instructions](https://sitebehavior.org/methodology/#policy-examples).
+Keep both study files and the manifest. The independent Python command
+checks the pinned index and both originals, matches the notice text and
+compares every selected count. It verifies browser lifetime separately.
+The studies use driver visit numbers for these checks. They do not use
+the server tickets of the separate generated comparison above.
+
+An earlier development run checked only the nearby sentences for this
+wording. An ad-script comparison remained eligible despite the notice
+describing a fictional service. The [regression test](../../lib/v3-passage.test.ts)
+now places the qualification before and after the statements, with a
+gap. Both published examples were collected again after the correction.
+
+The first study has 12 visits. The second has 10. The receiver counts
+match on the ten common visits, including two default and two Do Not
+Track trials. Only the first notice selects an additional default and
+Do Not Track pair before the trials start. The first report counts
+those three planned rounds in its own signal comparison. Compare the
+two studies on the ten shared visits only. A separate diagnostic pair
+triggered by inconsistent results would stay outside the primary counts.
+The first notice has a title prohibition, a twelve-day cookie maximum
+and an identity promise. Follow the returned pointers to the GA4 row, the remaining
+lifetime and the script. The identity promise requires records beyond
+the browser. When the final paragraph describes a fictional service,
+all four passages require scope review. The requests remain visible
+in the visits. Neither variant contacts a vendor.
+
+The isolated Chromium test in [v3-online-controls.test.ts](../../lib/v3-online-controls.test.ts)
+also reverses the order of six fresh profiles. A fixture button accepts
+optional analytics. The production refusal code declines. Reopen a new
+tab in each profile to check persisted state. Two profiles deliberately
+keep sending events after recording a refusal. The synthetic responses
+come from browser interception. This test grants no ability to accept
+on a hosted investigation and makes no claim about a server.
+
+## Synthetic interpretation rehearsal
+
+The [case generator](../../scripts/claim-rehearsal-cases.mjs) and
+[runner](../../scripts/claim-rehearsal.mjs) use 16 invented configurations
+of one example site. Each has a question and a scripted reference answer.
+This small exercise is intended to reveal mistakes that repeat across
+tasks. With independent cases and a 20% chance of disagreement, the
+chance of seeing none in 16 trials would be 0.8^16, about 2.8%. The
+actual cases share a generator and product rules. They cannot estimate
+accuracy or superiority on real sites. The maintainer could inspect the
+generated inputs and deterministic answers before collection. There is
+no blinding or independent adjudication.
+
+The registration digest, recorded before model calls, is
+`8beb8d07c70e9f7012ac45a597f00849d4b9e83a4c93000cf0a8632d6e44cefe`.
+Before any requests, a wording change replaced the earlier draft
+`ab4f7088e597bce05362aaed61260ef172cc64ae7120da009d8598f8aa0e90b3`.
+Only the tool output and the corresponding assisted prompt changed on
+F01–F04. All original studies, reference answers, direct prompts,
+scoring rules, order and budgets stayed fixed.
+
+The final registration binds the inputs, references, prompts, projections, tool versions,
+model digests, timing and decision rule. Each model gets 16 fresh direct
+requests and 16 fresh requests with the same selected rows and a
+precomputed read-only `check_claim` result. No conversation history,
+URLs to investigate, retrieval, model planning or personal studies are
+used. Both arms go first eight times. The Lab arm checks the selected
+study and calls that same tool without a model. A missing check counts
+as an abstention. A person using the Lab could answer differently.
+
+A supported answer needs the expected conclusion, the correct first
+citation or coverage set, and the relevant limitation. An unsupported
+conflict or reassuring absence is scored separately. A 60-second limit
+per request includes projection where applicable. Late or invalid
+responses remain in the denominator. To clear the preset bar per model,
+assistance must gain at least two supported answers net, lose none, add
+no false allegations or false reassurance, and have no invalid or late
+requests in either model arm. Keep individual losses visible even if
+aggregate scores improve. Use a separate, fresh registration to test
+any revision.
+
+Verify the stored decisions without a model or network access from the
+repository root at this revision. Compiling the tests writes
+`.unit-test-dist`, so run this separately from `npm run check`.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/claim-rehearsal.mjs verify research/v3-fieldwork/model-rehearsal-2026-12-27.json
+```
+
+To repeat collection, use a loopback-only, cloud-disabled Ollama
+0.40.21 service on port 41927 with both recorded model digests already
+installed. Run `freeze PLAN`, `collect PLAN RUN` and `score RUN RECEIPT`
+in place of `verify FILE` above with three new, private paths. The
+runner verifies the registration before collection. Only the structured
+fields, durations and counts are retained. A new collection can vary
+with hardware and model execution. Preserve the original receipt.
+
+### Interpretation results
+
+[Replayable decisions and timing](model-rehearsal-2026-12-27.json) ·
+SHA-256 `a4f922eb7b074b8132442b47f700d05aeda1bcd4477eec611f79b7854cee5989`
+
+Each line covers the same 16 questions. A supported answer requires all
+three parts. A wrong citation or limit can disqualify an otherwise correct
+conclusion. “Conflict” and “absence” below count unsupported claims of each
+kind. A missed issue is a failure on one of the three conditional conflicts.
+Six questions required an explicit statement of uncertainty or scope.
+
+| Method | Supported | Correct citation | Wrong limit | Missed issue | Conflict | Absence | Correct uncertainty | Abstained |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Lab alone | 15 | 15 | 0 | 0 | 0 | 0 | 5 | 1 |
+| Gemma direct | 2 | 9 | 9 | 1 | 7 | 7 | 0 | 0 |
+| Gemma with check | 5 | 11 | 5 | 0 | 4 | 4 | 0 | 1 |
+| Qwen direct | 3 | 11 | 7 | 1 | 7 | 4 | 0 | 0 |
+| Qwen with check | 10 | 11 | 1 | 0 | 0 | 3 | 1 | 0 |
+
+The local models were `gemma4:26b-a4b-it-qat` and
+`qwen3.8:27b-mtp-q4_K_M`. The receipt includes their exact digests.
+Gemma gained F07, F08 and F11 with no paired losses. It passed the
+relative threshold but still produced four unsupported conflict readings
+and four unsupported absences. Qwen gained F02, F06, F07 and F09–F12
+with no loss of a supported answer. It failed the threshold. For F13
+the direct arm alleged a conflict and the assisted arm reported a
+tested absence. The retired policy supported neither conclusion.
+That was a new unsupported reassurance. The deterministic checker did
+not recognize the server-log paraphrase in F16 and abstained.
+
+| Method | Total seconds | Seconds per supported answer | Reported tokens | Tokens per supported answer |
+|---|---:|---:|---:|---:|
+| Lab alone | 0.022 | 0.001 | 0 | 0 |
+| Gemma direct | 60.840 | 30.420 | 11,819 | 5,909.5 |
+| Gemma with check | 98.647 | 19.729 | 23,317 | 4,663.4 |
+| Qwen direct | 214.127 | 71.376 | 12,133 | 4,044.333 |
+| Qwen with check | 355.493 | 35.549 | 23,585 | 2,358.5 |
+
+All 64 requests finished within the budget with valid structured answers.
+Paid inference was $0. Totals exclude equipment, power, two warmups
+(15.183 and 13.046 seconds), application startup and case construction.
+Token counts add reported prompt and generation counts. The server can
+reuse a prefix across otherwise separate requests. Elapsed times describe
+one local run. The constrained vocabulary, short output budget, lack of
+deliberation, citation rules and small related examples can affect scores.
+The same author controlled the examples and the tool. Do not use this
+as a leaderboard, a measure of a person's work or a field accuracy estimate.
+
+**Decision.** Keep generated readings out of the finding. Use the
+[reference-only connector](../../docs/private-evidence.md#ask-an-assistant-to-find-a-passage)
+to locate a check. Resolve the selected reading separately in the Lab.
+
+## Restricted reference trial
+
+The [new cases](../../scripts/claim-reference-cases.mjs) and
+[runner](../../scripts/claim-reference-trial.mjs) repeat the exercise on
+16 new synthetic configurations. The registration was frozen before
+collection at `dce21275db865fd99e2c038b1ce9d8a259e0990d8525c705b181079b8c7cb02a`.
+The two runs share families and a fixture generator. Results from the
+first set motivated this restriction. Neither set is an independent
+holdout for later tuning.
+
+The host starts with a scripted choice of file, passage and test. Each
+case contains two or three listed references. The direct arm sees the
+selected quote and evidence. In the restricted arm the model sees only
+a fixed navigation question and an index of available references.
+It can return one option or decline. The host resolves the selection
+through `locate` and requires an exact match to the preselected question
+before opening the separate local check. A wrong choice or missing
+check yields an abstention. The model cannot supply a status, citation
+path or explanation. The deterministic arm starts with that same
+preselection and uses no model.
+
+This measures a change in the division of work. The two arms provide
+different information to the model. A simple menu is sufficient for
+these topics. The test cannot show that a model is necessary or that
+its reasoning improved. The scorer, two model digests, balanced order,
+settings and thresholds carry over. A displayed answer without support
+also fails the restricted workflow, regardless of the relative gain.
+
+### Restricted trial results
+
+[Reference choices, checks and scores](reference-trial-2026-12-27.json) ·
+SHA-256 `2e41f3ef0efd4977d9b46e5c20e147198dc638d12474e724e8d19df8ccd95ed1`
+
+| Method | Supported | Correct citation | Wrong limit | Missed issue | Unsupported conflict | Unsupported absence | Correct uncertainty | Abstained |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Lab alone | 15 | 15 | 0 | 0 | 0 | 0 | 7 | 1 |
+| Gemma direct | 3 | 8 | 7 | 0 | 5 | 8 | 0 | 0 |
+| Gemma navigation with local check | 13 | 13 | 0 | 0 | 0 | 0 | 6 | 3 |
+| Qwen direct | 4 | 10 | 6 | 1 | 6 | 4 | 0 | 0 |
+| Qwen navigation with local check | 14 | 14 | 0 | 0 | 0 | 0 | 7 | 2 |
+
+Both restricted workflows gained ten supported answers over direct
+interpretation on these cases. Neither lost a supported direct answer.
+Both passed the preset thresholds. Compared with the Lab alone, Gemma
+lost R06 and R10, and Qwen lost R06. Both models suggested a different
+reference on R16. The checker did not recognize that server-log wording.
+On the tag manager question R06, Gemma declined and Qwen chose the
+wrong reference. On the identity question R10, Gemma chose the wrong
+reference. These misses remain in the denominators.
+
+The host compared each selection with the requested question and
+withheld all five unsuccessful attempts. This safeguard matters.
+A valid reference in the same study may refer to a different promise.
+The connector validates that a reference exists. Only the host or
+investigator knows which question the person meant. The zero error
+count for displayed readings depends on that additional check.
+
+| Method | Total seconds | Seconds per supported answer | Reported tokens | Tokens per supported answer |
+|---|---:|---:|---:|---:|
+| Lab alone | 0.017 | 0.001 | 0 | 0 |
+| Gemma direct | 54.188 | 18.063 | 12,475 | 4,158.333 |
+| Gemma navigation with local check | 9.303 | 0.716 | 2,129 | 163.769 |
+| Qwen direct | 269.943 | 67.486 | 12,736 | 3,184 |
+| Qwen navigation with local check | 43.720 | 3.123 | 2,039 | 145.643 |
+
+All 64 attempts finished within the budget with valid structured
+responses. Paid inference cost $0. Timing excludes warmups of 9.597
+and 12.143 seconds, with the same exclusions as above. The smaller
+messages do less work. The measured durations do not include the
+investigator's time to choose or verify a question.
+
+**Decision.** Keep the deterministic reader as the default. Restrict
+assistant participation to navigation and verify the selected question
+locally. Prioritize recognition of unsupported wording and a clear route
+back to the original over automatic rewording of findings.
+
+Run the same compilation as above. To reproduce the second score, run
+
+```sh
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/claim-reference-trial.mjs verify research/v3-fieldwork/reference-trial-2026-12-27.json
+```
+
+To repeat the synthetic collection in the same environment, use the
+second script with `freeze`, `collect` and `score` as above. A rerun
+uses familiar cases. A new evaluation needs new questions and a new
+registration.
