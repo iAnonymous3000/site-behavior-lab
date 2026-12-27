@@ -12,6 +12,8 @@ SAMPLES = {
     "2026-12-26": (8, "97a5921f8479812fa0e60f78db62f743ab546b06af42ee0c5da36a2cd7425f64"),
     "2026-12-26-v9": (9, "3b9773f928f1c7751d7a2628fc52798e7748710401aaa31d69db6d3f074704f5"),
     "2026-12-26-v9-extensions": (9, "fecaf6bcf6321e77e2d328e72ed9804cd9a5cd35cfe567c087860445cc75a64b"),
+    "2026-12-27-v11": (11, "a7725c7e51265cd419148a7c97160209e267541f88f325f80e9be285c1c779e3"),
+    "2026-12-27-v11-extensions": (11, "cc2ae8e979eb2991bd1795a44a690329d18f46abf5c40ab957ae1e07c06822ad"),
 }
 CORE = {"banner", "complianz", "contexts", "continued", "cookieyes", "denied", "events-only",
         "notice", "quiet", "repeat", "standard", "unconfirmed", "variable"}
@@ -140,12 +142,12 @@ def recount(identity, version, sample):
     return expected
 
 
-def recount_notice(item, raw):
+def recount_notice(item, raw, version=10):
     """Check the two synthetic policy counterexamples, without any Lab reader."""
     require(sha256(raw).hexdigest() == item["sha256"], "policy study bytes")
     study = json.loads(raw)
     source = study["evidence"]
-    require(source["intent"]["version"] == "sbl-online/10" and
+    require(source["intent"]["version"] == "sbl-online/" + str(version) and
             source["origin"] == "https://example.org" and "receipt" not in study, "local policy identity")
     blocks = [" ".join(part.split()) for part in item["notice"].split("\n\n") if part.strip()]
     notice = source["discovery"][1]["visit"]["notice"]
@@ -191,31 +193,82 @@ def recount_notice(item, raw):
     return totals
 
 
-def verify_notices(root, expected):
-    with (root / "policy-examples-v10.json").open("rb") as stream:
+def recount_parameters(item, raw):
+    """Join five fixed synthetic inputs by visit. The server counts a 503,
+    while the browser must leave that response unconfirmed in this table."""
+    require(sha256(raw).hexdigest() == item["sha256"], "parameter study bytes")
+    require(b"fixture-secret" not in raw and b"some_key" not in raw and b"accountId" not in raw, "raw value")
+    study = json.loads(raw)
+    source = study["evidence"]
+    require(source["intent"]["version"] == "sbl-online/11" and source["origin"] == "https://example.org"
+            and "receipt" not in study, "local parameter identity")
+    sequence = list(visits("parameters", source))
+    require(len(sequence) == len(item["receiver"]) == 9, "parameter visits")
+    totals = Counter()
+    for number, ((visit, usable, _), row) in enumerate(zip(sequence, item["receiver"]), 1):
+        require(usable and not visit["incompleteNetwork"], "parameter coverage")
+        table = visit["detail"]["review"]["parameters"]
+        require(table["omitted"] == 0 and len(table["rows"]) == 5, "parameter table")
+        # The first visit is discovery. It did not yet know which page
+        # to compare. A parameter key alone never proves a value.
+        address = ["web-address"] if number == 1 else ["page-match", "web-address"]
+        expected = {
+            "address": ("example.net", "GET", "query", address, 204, False),
+            "identifier": ("example.org", "POST", "body", ["page-view", "event-key", "identifier-key"], 204, False),
+            "unconfirmed": ("example.org", "GET", "query", ["page-view", "event-key"], None, False),
+            "opaque": ("example.org", "POST", "body", [], 204, True),
+            "title": ("example.org", "GET", "path", ["title-key"], 204, False)
+        }
+        positions = set()
+        for r in table["rows"]:
+            require(r["position"] not in positions and r["owner"] == "page", "parameter identity")
+            positions.add(r["position"])
+        counts = {k: sum(r == dict(site=site, method=verb, sources=[location], hints=hints, status=status,
+                                   partial=partial, owner="page", position=r["position"]) for r in table["rows"])
+                  for k, (site, verb, location, hints, status, partial) in expected.items()}
+        counts["sent204"] = sum(r["status"] == 204 for r in table["rows"])
+        # The collector cannot distinguish an error response from no
+        # successful response here. Only the fixture knows the status.
+        require(row["visit"] == number and row["inputs"] == dict(counts, sent503=1)
+                and all(counts[k] == 1 for k in expected) and counts["sent204"] == 4, "parameter controls")
+        totals.update(row["inputs"])
+    return totals
+
+
+def verify_notices(root, expected, version=10):
+    index = "policy-examples-v10.json" if version == 10 else "review-controls-v11.json"
+    with (root / index).open("rb") as stream:
         data = stream.read(65537)
     require(len(data) <= 65536 and sha256(data).hexdigest() == expected, "policy index digest")
     manifest = json.loads(data)
     names = ["direct", "qualified"]
-    require(manifest["format"] == "sbl-policy-examples/1" and manifest["protocol"] == "sbl-online/10" and
+    schema = "sbl-policy-examples/1" if version == 10 else "sbl-review-controls/1"
+    require(manifest["format"] == schema and manifest["protocol"] == "sbl-online/" + str(version) and
             [entry["id"] for entry in manifest["examples"]] == names, "policy index")
     for name, item in zip(names, manifest["examples"]):
-        file = "policy-" + name + "-v10.json"
+        file = "policy-" + name + "-v" + str(version) + ".json"
         require(item["file"] == file, "policy filename")
         with (root / file).open("rb") as stream:
-            counts = recount_notice(item, stream.read(131073))
+            counts = recount_notice(item, stream.read(131073), version)
         print(name, len(item["receiver"]), "visits,", counts["titles"], "title parameters and lifetimes over 12 days,",
               counts["dnt"], "DNT headers including the header-only control")
     require(manifest["examples"][0]["receiver"][:10] == manifest["examples"][1]["receiver"], "common visits")
     print("Counts match on the ten shared visits. The fictional service excludes the extra default and DNT pair.")
+    if version == 11:
+        control = manifest["parameters"]
+        require(control["file"] == "parameter-shapes-v11.json", "parameter filename")
+        with (root / control["file"]).open("rb") as stream:
+            totals = recount_parameters(control, stream.read(131073))
+        print("Parameter controls over nine visits:", totals["sent204"], "successful responses and",
+              totals["sent503"], "503 responses without a success claim.", totals["opaque"], "partial bodies.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--policy":
-        verify_notices(Path(sys.argv[3]), sys.argv[2])
+    if len(sys.argv) == 4 and sys.argv[1] in ("--policy", "--review"):
+        verify_notices(Path(sys.argv[3]), sys.argv[2], 11 if sys.argv[1] == "--review" else 10)
         sys.exit(0)
     if len(sys.argv) > 2:
-        raise SystemExit("Usage: python3 verify-receiver-samples.py [archive directory] or --policy INDEX_SHA256 DIRECTORY")
+        raise SystemExit("Usage: python3 verify-receiver-samples.py [archive directory] or (--policy | --review) INDEX_SHA256 DIRECTORY")
     root = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(__file__).resolve().parents[1] / "public/verification"
     runs = {}
     for key in SAMPLES:
@@ -226,5 +279,9 @@ if __name__ == "__main__":
     require(old["fixtureSha256"] != new["fixtureSha256"] and
             old["evaluatorSha256"] == new["evaluatorSha256"] and
             new["fixtureSha256"] == runs["2026-12-26-v9-extensions"]["fixtureSha256"], "source comparison")
-    print("Protocols 8 and 9 used different fixture sources and the same core evaluator.")
+    latest = runs["2026-12-27-v11"]
+    require(latest["fixtureSha256"] != new["fixtureSha256"] and
+            latest["fixtureSha256"] == runs["2026-12-27-v11-extensions"]["fixtureSha256"] and
+            latest["evaluatorSha256"] == new["evaluatorSha256"], "protocol 11 source comparison")
+    print("Protocols 8, 9 and 11 used different fixture sources and the same core evaluator.")
     print("Controlled samples only. This checks the saved counts, not the collector or field accuracy.")

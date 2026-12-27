@@ -1,0 +1,36 @@
+{
+  "schema": "sbl-receiver-totals/1",
+  "scope": "Controlled rehearsal only. Scripted responses, labels and ratings. No participant, model comparison, timing or real-world accuracy result.",
+  "protocol": "sbl-online/11",
+  "chromium": "161.0.8219.4",
+  "fixtureSha256": "f5b475551d775b921974bf54834edc90c098817a2814772be9f83b441139c862",
+  "evaluatorSha256": "bee2105db6ae2610d222f314c77a18fddef2cfc6daefb24e27db4c7f0894e4ca",
+  "scenarios": 13,
+  "visits": 254,
+  "routeChecks": 2032,
+  "matchingZeros": 1851,
+  "matchingNonzero": 181,
+  "received": {
+    "tag": 19,
+    "conversion": 11,
+    "pixel": 52,
+    "pageViews": 63,
+    "scrolls": 9,
+    "page": 9,
+    "frame": 9,
+    "worker": 9
+  },
+  "observed": {
+    "tag": 19,
+    "conversion": 11,
+    "pixel": 52,
+    "pageViews": 63,
+    "scrolls": 9,
+    "page": 9,
+    "frame": 9,
+    "worker": 9
+  },
+  "gaps": [],
+  "headerChecks": 324,
+  "collectionComparisons": 96
+}

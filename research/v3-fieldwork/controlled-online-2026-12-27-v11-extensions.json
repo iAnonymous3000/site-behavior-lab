@@ -1,0 +1,39 @@
+{
+  "schema": "sbl-receiver-totals/1",
+  "scope": "Additional controlled fixtures. Two extra counters apply only to partial-fields. No independent field labels.",
+  "protocol": "sbl-online/11",
+  "chromium": "161.0.8219.4",
+  "fixtureSha256": "f5b475551d775b921974bf54834edc90c098817a2814772be9f83b441139c862",
+  "scenarios": 4,
+  "visits": 59,
+  "routeChecks": 492,
+  "matchingZeros": 438,
+  "matchingNonzero": 54,
+  "received": {
+    "tag": 0,
+    "conversion": 0,
+    "pixel": 24,
+    "pageViews": 10,
+    "scrolls": 0,
+    "page": 0,
+    "frame": 0,
+    "worker": 0,
+    "clarity": 10,
+    "zaraz": 10
+  },
+  "observed": {
+    "tag": 0,
+    "conversion": 0,
+    "pixel": 24,
+    "pageViews": 10,
+    "scrolls": 0,
+    "page": 0,
+    "frame": 0,
+    "worker": 0,
+    "clarity": 10,
+    "zaraz": 10
+  },
+  "gaps": [],
+  "headerChecks": 112,
+  "collectionComparisons": 26
+}

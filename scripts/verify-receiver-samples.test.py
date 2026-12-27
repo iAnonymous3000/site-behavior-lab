@@ -94,5 +94,56 @@ class PolicyCounterexamples(unittest.TestCase):
             reader["recount_notice"](self.examples[1], self.original)
 
 
+class ReviewControls(unittest.TestCase):
+    def setUp(self):
+        self.directory = here.parent / "public/verification"
+        self.index = (self.directory / "review-controls-v11.json").read_bytes()
+        self.manifest = json.loads(self.index)
+        self.item = self.manifest["parameters"]
+        self.original = (self.directory / self.item["file"]).read_bytes()
+        self.study = json.loads(self.original)
+        self.table = self.study["evidence"]["discovery"][0]["visit"]["detail"]["review"]["parameters"]
+
+    def rejects(self, reason):
+        # Repin the changed file to exercise semantics independently of its digest.
+        raw = json.dumps(self.study).encode()
+        self.item["sha256"] = sha256(raw).hexdigest()
+        with self.assertRaisesRegex(SystemExit, reason):
+            reader["recount_parameters"](self.item, raw)
+
+    def test_latest_protocol(self):
+        reader["verify_notices"](self.directory, sha256(self.index).hexdigest(), 11)
+        with self.assertRaisesRegex(SystemExit, "index digest"):
+            reader["verify_notices"](self.directory, sha256(self.index).hexdigest(), 10)
+
+    def test_unsuccessful_response_counted(self):
+        next(r for r in self.table["rows"] if r["status"] is None)["status"] = 204
+        self.rejects("parameter controls")
+
+    def test_opaque_body_declared_complete(self):
+        next(r for r in self.table["rows"] if r["partial"])["partial"] = False
+        self.rejects("parameter controls")
+
+    def test_value_instead_of_hint(self):
+        self.table["rows"][0]["value"] = "fixture-secret"
+        self.rejects("raw value")
+
+    def test_unsupported_page_match(self):
+        self.table["rows"][0]["hints"] = ["page-match", "web-address"]
+        self.rejects("parameter controls")
+
+    def test_missing_identifier(self):
+        self.item["receiver"][0]["inputs"]["identifier"] = 0
+        self.rejects("parameter controls")
+
+    def test_missing_response(self):
+        self.item["receiver"][0]["inputs"]["sent503"] = 0
+        self.rejects("parameter controls")
+
+    def test_response_joined_twice(self):
+        self.table["rows"][1]["position"] = self.table["rows"][0]["position"]
+        self.rejects("parameter identity")
+
+
 if __name__ == "__main__":
     unittest.main()

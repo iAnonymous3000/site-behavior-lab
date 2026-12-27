@@ -1,0 +1,341 @@
+{
+  "format": "sbl-review-controls/1",
+  "scope": "Synthetic loopback studies and server counters. No independent field labels.",
+  "sourceRevision": "9e4a10fb15e8822ebe4c62630cd0bf863b6cf01b",
+  "fixtureScript": "scripts/rehearse-online-investigation.mjs",
+  "fixtureSha256": "f5b475551d775b921974bf54834edc90c098817a2814772be9f83b441139c862",
+  "protocol": "sbl-online/11",
+  "examples": [
+    {
+      "id": "direct",
+      "file": "policy-direct-v11.json",
+      "sha256": "68129eaefc54db29a8f2672e7eb58a132e2777fc2cee14163f9f35acabbc4d86",
+      "notice": "Website privacy policy\n\nIf “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the site.\n\nWe never send page titles to Google Analytics.\n\nThe _ga cookie expires within 12 days.\n\nWe never use Google Analytics to identify you.\n\nThis is a controlled public information page for this service. All requests stay in the local test.",
+      "receiver": [
+        {
+          "visit": 1,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 2,
+          "home": 0,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 0,
+          "pageViews": 0,
+          "titles": 0
+        },
+        {
+          "visit": 3,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 4,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 5,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 6,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 7,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 8,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 9,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 10,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 11,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 12,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        }
+      ]
+    },
+    {
+      "id": "qualified",
+      "file": "policy-qualified-v11.json",
+      "sha256": "65302b6e00cb44ae5f6256fed019c9a5db697e40151572bc751b5980e41d95a2",
+      "notice": "Website privacy policy\n\nIf “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the site.\n\nWe never send page titles to Google Analytics.\n\nThe _ga cookie expires within 12 days.\n\nWe never use Google Analytics to identify you.\n\nThis is a controlled public information page for a fictional service. All requests stay in the local test.",
+      "receiver": [
+        {
+          "visit": 1,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 2,
+          "home": 0,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 0,
+          "pageViews": 0,
+          "titles": 0
+        },
+        {
+          "visit": 3,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 4,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 5,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 6,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 7,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 8,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 9,
+          "home": 1,
+          "dnt": 0,
+          "gpc": 1,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        },
+        {
+          "visit": 10,
+          "home": 1,
+          "dnt": 1,
+          "gpc": 0,
+          "tag": 1,
+          "pageViews": 1,
+          "titles": 1
+        }
+      ]
+    }
+  ],
+  "parameters": {
+    "sourceRevision": "9e4a10fb15e8822ebe4c62630cd0bf863b6cf01b",
+    "fixtureScript": "scripts/rehearse-online-investigation.mjs",
+    "fixtureSha256": "f5b475551d775b921974bf54834edc90c098817a2814772be9f83b441139c862",
+    "file": "parameter-shapes-v11.json",
+    "sha256": "230fe6326b67fc2ce1cf997b53e90063df920a07baf09d310e6e643e98ba459d",
+    "receiver": [
+      {
+        "visit": 1,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 2,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 3,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 4,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 5,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 6,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 7,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 8,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      },
+      {
+        "visit": 9,
+        "inputs": {
+          "address": 1,
+          "identifier": 1,
+          "unconfirmed": 1,
+          "opaque": 1,
+          "title": 1,
+          "sent204": 4,
+          "sent503": 1
+        }
+      }
+    ]
+  }
+}
