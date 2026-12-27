@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { manualTests, selectionText, selectPassage, type Casebook, type Selection } from "@/lib/v3/cases/casebook";
 import { snapshotReview } from "@/lib/v3/cases/snapshot";
 import { inspectSelection, questions } from "@/lib/v3/cases/selected-passage";
@@ -11,7 +11,15 @@ import s from "./investigate.module.css";
 
 type Props = { book: Casebook; index: number; change: (next: Casebook) => void };
 
+// Keep native menu choices legible at 320px. Associate each choice
+// with the complete test description below the control.
+const subjects: Record<Selection["test"], string> = {
+  title: "GA4 page title", location: "GA4 page address", refusal: "GA4 after refusal", consent: "GA4 before choice",
+  lifetime: "_ga lifetime", dnt: "Do Not Track", gpc: "Global Privacy Control", container: "Tag Manager", records: "Operator records"
+};
+
 export function SelectedText({ book, index, change }: Props) {
+  const description = useId();
   const study = book.studies[index];
   const [step, choose] = useState<number>();
   const [test, pick] = useState<Selection["test"]>("title");
@@ -58,11 +66,11 @@ export function SelectedText({ book, index, change }: Props) {
       <p className={s.muted}>Select with the pointer or Shift and the arrow keys. Paragraph spacing is normalized.</p>
       {selected.trim() && <blockquote>{selected}</blockquote>}
       <label>Question about these visits
-        <select value={test} onChange={e => { pick(e.currentTarget.value as Selection["test"]); setMessage(""); }}>
-          {manualTests.map(q => <option key={q} value={q}>{questions[q]}</option>)}
+        <select value={test} aria-describedby={description} onChange={e => { pick(e.currentTarget.value as Selection["test"]); setMessage(""); }}>
+          {manualTests.map(q => <option key={q} value={q}>{subjects[q]}</option>)}
         </select>
       </label>
-      <p aria-hidden="true" className={c.narrowQuestion}>{questions[test]}</p>
+      <p id={description}>{questions[test]}</p>
       {lifetime && <label>Maximum days in the passage
         <input type="number" min="1" max="999" value={days} autoComplete="off" onChange={e => setDays(e.currentTarget.value)} />
       </label>}

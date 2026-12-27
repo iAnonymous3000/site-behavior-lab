@@ -387,6 +387,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   // Do not classify the directory. A future plan, ledger or report needs its own review.
   "research/investigation-evaluation.md": "blinded evaluation protocol, loopback counts and a worked example from the public reports already read",
   "research/v3-fieldwork/PILOT.md": "proposed protocol without a target list, recorded visits or labels",
+  "research/share-expiry-2026-12-27.json": "synthetic storage expiry and cleanup operations, no website visits or site identifiers",
   "research/v3-fieldwork/README.md": "prose over the public reports and fieldwork examples already read, plus loopback checks",
   "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",

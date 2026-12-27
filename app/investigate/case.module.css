@@ -86,8 +86,6 @@
 .casebook textarea { display: block; width: 100%; resize: vertical; min-height: 6rem; }
 .casebook .note { white-space: pre-wrap; }
 .casebook blockquote { border-left: 3px solid var(--a-prussian); padding: 4px 12px; margin: 12px 0; white-space: pre-wrap; }
-.narrowQuestion { display: none; }
-@media (max-width: 610px) { .narrowQuestion { display: block; } }
 .casebook .studies { min-width: 0; margin: 15px 0 0; padding: 8px 14px; background: var(--a-paper); border: 1px solid var(--a-edge); }
 .studies legend { font-weight: 650; padding: 0 5px; }
 .studies section { padding: 16px 0; }

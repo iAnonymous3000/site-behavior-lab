@@ -146,8 +146,14 @@ function sourceRow(bundle: Bundle, pointer: string) {
   return JSON.stringify(value, null, 2);
 }
 
+const reasons: Record<Objection, string> = {
+  scope: "Another context", exception: "Exception or date", attribution: "Recipient or purpose",
+  timing: "Choice or timing", uncertain: "Scope uncertain"
+};
+
 export function PassageReview({ item, bundle, session }: { item: Claim; bundle: Bundle; session: Review }) {
   const { file, copy } = session;
+  const reasonId = useId();
   const [issue, setIssue] = useState<Objection | "">("");
   const [message, announce] = useState("");
   const eligible = !item.exceptions.length && item.test !== "scope";
@@ -182,17 +188,19 @@ export function PassageReview({ item, bundle, session }: { item: Claim; bundle: 
       <summary>Review or challenge this comparison</summary>
       <div className={c.challengeTools}>
         <label>Reason to withhold this reading
-          <select className={c.selector} value={issue} disabled={file?.disabled} onChange={e => {
-            const reason = e.currentTarget.value as Objection | "";
-            setIssue(reason); announce("");
-            if (!file) session.object(item, reason);
-          }}>
-            <option value="">{file ? "Choose a reason" : "No objection recorded"}</option>
-            {Object.entries(reviewLabels).filter(([key]) => key !== "applies").map(([key, text]) =>
+          <select className={c.selector} value={issue} aria-describedby={file && issue ? reasonId : undefined}
+            disabled={file?.disabled} onChange={e => {
+              const reason = e.currentTarget.value as Objection | "";
+              setIssue(reason); announce("");
+              if (!file) session.object(item, reason);
+            }}>
+            <option value="">{file ? "Choose a reason" : "No objection"}</option>
+            {Object.entries(reasons).map(([key, text]) =>
               <option key={key} value={key}>{text}</option>)}
           </select>
         </label>
         {file ? <>
+          {issue && <p id={reasonId}>{reviewLabels[issue]}</p>}
           <button type="button" disabled={!issue || file.disabled} onClick={() => issue && record(issue)}>Record objection</button>
           {eligible && (session.verified.has(item.id) && !mismatch ? <>
             <p>Confirm only after checking the publisher, effective date, audience, page and exceptions

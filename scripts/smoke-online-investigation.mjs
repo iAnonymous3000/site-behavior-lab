@@ -625,6 +625,18 @@ async function checkPassage({ page, evidence, open, width, save, button, accessi
 
 // Exercise the whole offline case path using a frozen version 10 example.
 // Report copies can carry decisions, but never the private passage text.
+async function checkMenuText(control) {
+  const result = await control.evaluate(select => {
+    const style = getComputedStyle(select);
+    const canvas = document.createElement("canvas").getContext("2d");
+    canvas.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+    const available = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return [...select.options].filter(option => canvas.measureText(option.text).width > available)
+      .map(option => option.value);
+  });
+  assert.deepEqual(result, [], "Choice labels must fit inside the closed menu");
+}
+
 export async function checkScopeHistory({ page, open, save, width, button, accessibility }) {
   const size = page.viewportSize();
   const source = name => readFile(new URL("../public/verification/" + name, import.meta.url));
@@ -671,6 +683,8 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   await button("Clear copy and result").click();
   assert.match(await status.innerText(), /Possible conflict/);
   await choose.selectOption("exception");
+  assert.equal(await choose.evaluate(e => document.getElementById(e.getAttribute("aria-describedby"))?.innerText),
+    "An exception or date may change the meaning");
   await title.getByRole("button", { name: "Record objection" }).click();
   assert.match(await status.innerText(), /Inconclusive.*exception or date/);
   const exported = await cited();
@@ -683,7 +697,10 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   await selected.press("ControlOrMeta+a");
   await selected.press("ArrowRight");
   for (const _ of "local test.") await selected.press("Shift+ArrowLeft");
-  await page.getByLabel("Question about these visits").selectOption("records");
+  const question = page.getByLabel("Question about these visits");
+  await question.selectOption("records");
+  assert.match(await question.evaluate(e => document.getElementById(e.getAttribute("aria-describedby"))?.innerText),
+    /identity beyond browser evidence/);
   await button("Check selection and add to case").press("Enter");
   await page.getByText(/Selected by the investigator from entry/).waitFor();
   const manual = page.locator("article").filter({ hasText: "Selected by the investigator from entry" }).last();
@@ -692,6 +709,8 @@ export async function checkScopeHistory({ page, open, save, width, button, acces
   for (const w of [1280, 320]) {
     await page.setViewportSize({ width: w, height: 800 });
     await width();
+    await checkMenuText(question);
+    await checkMenuText(choose);
     await accessibility(page, "selected passage at " + w + "px");
   }
   await page.emulateMedia({ media: "print" });
