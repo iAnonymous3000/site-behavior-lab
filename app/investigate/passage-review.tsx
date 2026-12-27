@@ -82,12 +82,15 @@ const objections = {
 
 export function PassageReview({ item, bundle, copy }: { item: Claim; bundle: Bundle; copy: CopyCheck | null }) {
   const [issue, setIssue] = useState("");
-  const mismatch = copy?.document === item.document.id && !copy.result?.verified.includes(item.id);
+  const selected = copy?.document === item.document.id;
+  const limited = selected && copy.result?.match === "normalized" && item.test === "scope";
+  const mismatch = selected && !limited && !copy.result?.verified.includes(item.id);
   const withheld = !!issue || mismatch;
   const evidence = item.observation && item.pointers[0] ? sourceRow(bundle, item.pointers[0]) : null;
   return <div className={c.assessment}>
     <h4>{item.question}</h4>
     <p role="status"><strong>{statusText[withheld ? "inconclusive" : item.status]}</strong>
+      {limited && " · The document text matches. This passage still needs a scope review."}
       {mismatch && " · The supplied copy did not verify this quotation in context."}
       {issue && " · You questioned this comparison."}</p>
     {item.exceptions.map(text => <p key={text}>{text}</p>)}

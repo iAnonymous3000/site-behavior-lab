@@ -69,6 +69,39 @@ test("one synonym retains the same DNT comparison, a different condition or nega
   }
 });
 
+test("a fictional subject elsewhere in a notice rules out every attribution, including the optional signal pair", () => {
+  const gap = "\n\nOther information.\n\nContents.\n\nContact us.\n\n";
+  const subject = [adsPromise, statement, expiry, identity].join("\n\n");
+  for (const disclaimer of [
+    "This is a controlled public information page for a fictional service. All requests stay in the local test.",
+    "This policy describes a hypothetical product.",
+    "Privacy notice for an imaginary company",
+    "This website represents a fictitious organization."
+  ]) {
+    for (const text of [subject + gap + disclaimer, disclaimer + gap + subject]) {
+      const file = study(text);
+      assert.equal(file.discovery[1].visit.notice?.scope?.reason, "example", disclaimer);
+      assert.equal(file.profiles.some(p => p.round === 3), false);
+      for (const p of file.profiles) field(p.visits[0]);
+      const bundle = openBundle(JSON.stringify(finish(file)));
+      const report = analyze(bundle);
+      const checks = claimChecks(bundle, report);
+      assert.equal(report.source.statements.length, 0);
+      assert.equal(checks.length, 4);
+      assert.ok(checks.every(c => c.test === "scope" && c.status === "inconclusive" && c.document.context.block));
+      assert.ok(bundle.evidence.profiles.every(p => p.visits[0].observed.requests.some(r => r.fields.includes("page-title"))));
+      assert.deepEqual(checkCopy(bundle, 2, "Website privacy notice\n\n" + text, checks).verified, []);
+    }
+  }
+  const fiction = "Readers discuss a fictional character each month.";
+  const ordinary = study(subject + gap + fiction);
+  assert.equal(analyze(seal(ordinary)).source.statements.length, 4);
+  const earlier = policyFile(adsPromise + gap + "This policy describes a hypothetical product.", null, NINTH_VERSION);
+  assert.equal(earlier.discovery[1].visit.notice?.scope, undefined);
+  assert.ok(earlier.profiles.some(p => p.round === 3));
+  assert.doesNotThrow(() => openBundle(JSON.stringify(seal(earlier))));
+});
+
 test("source context vetoes a tempting statement even if a matching response exists", () => {
   for (const context of ["Fictional privacy notice", "Retired policy", "Our mobile app only", "Navigation",
     "Subject to our exceptions.", "For signed-in visitors", "Effective 2035-01-01", "Updated 2024-02-30",

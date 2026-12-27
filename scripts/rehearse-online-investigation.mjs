@@ -506,27 +506,30 @@ async function rehearse(driver) {
     const report = analyze(result);
     assert.equal(evidence.intent.version, "sbl-online/10");
     assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice"]);
-    assert.equal(report.observed, 12);
+    assert.equal(report.observed, fictional ? 10 : 12);
     const checks = claimChecks(result, report);
     const byKind = Object.fromEntries(checks.map(c => [c.kind, c]));
     assert.equal(checks.length, 4);
     assert.deepEqual(Object.fromEntries(checks.map(c => [c.kind, c.status])), {
-      "dnt-ads": "observed", "ga-field": fictional ? "inconclusive" : "conditional-conflict",
+      "dnt-ads": fictional ? "inconclusive" : "observed", "ga-field": fictional ? "inconclusive" : "conditional-conflict",
       "ga-expiry": fictional ? "inconclusive" : "conditional-conflict", "identity-use": fictional ? "inconclusive" : "outside"
     });
     const direct = check => check.pointers[0].slice(1).split("/").reduce((r, k) => r[k], result);
-    assert.equal(direct(byKind["dnt-ads"]).route, "google-ads-tag");
-    assert.equal(direct(byKind["ga-field"]).destination, "google-analytics.com");
-    assert.ok(direct(byKind["ga-field"]).fields.includes("page-title"));
     if (fictional) {
-      assert.equal(byKind["ga-expiry"].test, "scope");
-      assert.equal(byKind["identity-use"].test, "scope");
-    } else assert.ok(direct(byKind["ga-expiry"]) > 12 * 86400 + 1);
+      assert.ok(checks.every(c => c.test === "scope" && c.document.context.block === 6));
+      assert.equal(report.source.statements.length, 0);
+      assert.equal(evidence.profiles.some(p => p.round === 3), false);
+    } else {
+      assert.equal(direct(byKind["dnt-ads"]).route, "google-ads-tag");
+      assert.equal(direct(byKind["ga-field"]).destination, "google-analytics.com");
+      assert.ok(direct(byKind["ga-field"]).fields.includes("page-title"));
+      assert.ok(direct(byKind["ga-expiry"]) > 12 * 86400 + 1);
+    }
     for (const variant of ["default", "dnt"]) {
       const visits = log.filter(e => e.phase.phase === "experiment" && e.phase.variant === variant);
       for (const path of ["/", "/gtag/js", "/g/collect"]) {
         const rows = visits.filter(e => e.path === path);
-        assert.equal(rows.length, 3);
+        assert.equal(rows.length, fictional ? 2 : 3);
         assert.ok(rows.every(e => (e.dnt === "1") === (variant === "dnt")));
         if (path === "/g/collect") assert.ok(rows.every(e => e.titleSeen));
       }

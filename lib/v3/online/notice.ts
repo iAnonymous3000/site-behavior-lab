@@ -177,7 +177,10 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
   let scope: NonNullable<Notice["scope"]> | null = null;
   for (const [block, line] of lines.entries()) {
     if (current && scope?.reason !== "example") {
-      const reason = documentQualifier(line) ?? (passageTests ? passageQualifier(line, date) : null);
+      // The subject itself can be fictitious, even if the heading just
+      // says "privacy policy". A distant footer can govern every clause.
+      const fictionalSubject = passageTests && /\b(?:fictional|fictitious|hypothetical|imaginary) (?:service|website|site|app|application|product|company|business|organi[sz]ation|publisher|agency|operator)\b/i.test(line);
+      const reason = fictionalSubject ? "example" : documentQualifier(line) ?? (passageTests ? passageQualifier(line, date) : null);
       if (reason && (!scope || reason === "example" || (reason === "exception" && scope.reason === "region"))) {
         scope = { ...point(block), reason };
       }

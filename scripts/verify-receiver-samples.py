@@ -155,8 +155,21 @@ def recount_notice(item, raw):
             "The _ga cookie expires within 12 days." in blocks, "policy statements")
     qualified = item["id"] == "qualified"
     require(("a fictional service" in blocks[-1]) == qualified, "policy qualification")
+    passages = notice["statements"]
+    if qualified:
+        context = dict(block=len(blocks), sha256=sha256(blocks[-1].encode()).hexdigest())
+        held = notice.get("withheld", [])
+        require(not passages and notice.get("scope") == dict(context, reason="example") and
+                all(h["reason"] == "example" and h["context"] == context for h in held), "policy scope")
+        passages = [h["statement"] for h in held]
+    else:
+        require(not notice.get("scope") and not notice.get("withheld"), "direct scope")
+    require(len(passages) == 4 and sorted(p["quote"] for p in passages) == sorted(blocks[1:5]), "policy quotes")
     rows = list(visits(item["id"], source))
-    require(len(rows) == len(item["receiver"]) == 12, "policy visits")
+    expected = 10 if qualified else 12
+    require(len(rows) == len(item["receiver"]) == expected, "policy visits")
+    extra = [p["variant"] for p in source["profiles"] if p["round"] == 3]
+    require(extra == ([] if qualified else ["default", "dnt"]), "policy follow-up")
     totals = Counter()
     for number, ((visit, usable, _), row) in enumerate(zip(rows, item["receiver"]), 1):
         observed = visit["observed"]
@@ -173,7 +186,8 @@ def recount_notice(item, raw):
         if home:
             require(observed["after"]["ttl"]["ga"] > 12 * 86400 + 1, "remaining lifetime")
         totals.update(row)
-    require(totals["home"] == 11 and totals["dnt"] == 4 and totals["gpc"] == 3, "policy controls")
+    require(totals["home"] == expected - 1 and totals["dnt"] == (3 if qualified else 4) and
+            totals["gpc"] == 3, "policy controls")
     return totals
 
 
@@ -190,9 +204,10 @@ def verify_notices(root, expected):
         require(item["file"] == file, "policy filename")
         with (root / file).open("rb") as stream:
             counts = recount_notice(item, stream.read(131073))
-        print(name, "12 visits,", counts["titles"], "title parameters and lifetimes over 12 days,",
+        print(name, len(item["receiver"]), "visits,", counts["titles"], "title parameters and lifetimes over 12 days,",
               counts["dnt"], "DNT headers including the header-only control")
-    print("Only the second notice describes a fictional service. Review scope before interpreting identical observations.")
+    require(manifest["examples"][0]["receiver"][:10] == manifest["examples"][1]["receiver"], "common visits")
+    print("Counts match on the ten shared visits. The fictional service excludes the extra default and DNT pair.")
 
 
 if __name__ == "__main__":
