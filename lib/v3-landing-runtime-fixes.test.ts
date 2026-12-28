@@ -238,6 +238,13 @@ test("production Worker routing, metering and investigation receipts", { timeout
       const publicItem = await lookup("/mcp", "fetch", { id: "cdc-disclosure" });
       assert.equal(publicItem.status, 200);
       assert.match(await publicItem.text(), /www.google-analytics.com/);
+      const collection = await lookup("/mcp", "coverage", {});
+      const typing = await lookup("/mcp", "aggregate", { metric: "typing" });
+      const read = async (r: typeof collection) =>
+        (await r.json() as { result: { structuredContent: { baselines: number; manifestSha256: string } } }).result.structuredContent;
+      const a = await read(collection), b = await read(typing);
+      assert.ok(a.baselines > 0 && b.baselines === a.baselines);
+      assert.equal(a.manifestSha256, b.manifestSha256);
       const unlisted = await lookup("/mcp/", "fetch", { id: "absent-from-public-index" });
       assert.match(await unlisted.text(), /No matching public item/);
       assert.equal((await lookup("/mcp/private", "lookup", { domain: "cdc.gov" })).status, 404);

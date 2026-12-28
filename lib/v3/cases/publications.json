@@ -18,6 +18,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 2,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 2,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 2,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 2,
+              "headerRows": 2,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -161,6 +276,124 @@
           "pointer": "/leadArm/network/48"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "fingerprinting"
+            ]
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 69,
+        "outsideHosts": 1,
+        "tracked": 1,
+        "trackingComplete": true,
+        "cookies": 2,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 8,
+            "analyticsComplete": true,
+            "examples": [
+              "/leadArm/beacons/0"
+            ],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 69,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 8,
+            "analyticsComplete": true,
+            "examples": [
+              "/comparisonArms/0/beacons/0"
+            ],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 69,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 56,
+              "headerRows": 56,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "8 same-site requests matched analytics or ad patterns. 1 third-party request was classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -325,6 +558,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 5,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 5,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 5,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 5,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 5,
+              "headerRows": 5,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -463,6 +811,120 @@
       "events": [],
       "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 75,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 75,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 75,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 75,
+              "headerRows": 75,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -774,6 +1236,126 @@
           "pointer": "/leadArm/network/559"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "consent",
+              "consent-phase"
+            ]
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 598,
+        "outsideHosts": 112,
+        "tracked": 341,
+        "trackingComplete": true,
+        "cookies": 124,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 598,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": "/comparisonArms/0/network/98",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 266,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 313,
+              "headerRows": 304,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. 341 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1042,6 +1624,153 @@
           "pointer": "/leadArm/network/198"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "scroll"
+            ]
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "scroll",
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "scroll",
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "scroll"
+            ]
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "scroll"
+            ]
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "scroll"
+            ]
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "scroll"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 290,
+        "outsideHosts": 51,
+        "tracked": 84,
+        "trackingComplete": false,
+        "cookies": 41,
+        "cookiesComplete": false,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "gapRows": [
+              "/leadArm/loadOutcome",
+              "/leadArm/httpStatus",
+              "/leadArm/probes",
+              "/leadArm/phases",
+              "/leadArm/phases/2"
+            ],
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 290,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": null,
+            "gapRows": [
+              "/comparisonArms/0/loadOutcome",
+              "/comparisonArms/0/httpStatus",
+              "/comparisonArms/0/probes",
+              "/comparisonArms/0/phases",
+              "/comparisonArms/0/phases/2"
+            ],
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 198,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": null,
+            "gapRows": [
+              "/comparisonArms/1/loadOutcome",
+              "/comparisonArms/1/httpStatus",
+              "/comparisonArms/1/probes",
+              "/comparisonArms/1/phases",
+              "/comparisonArms/1/phases/2"
+            ],
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 239,
+              "headerRows": 238,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. At least 84 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "complete",
@@ -1252,6 +1981,133 @@
           "pointer": "/leadArm/network/55"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "network"
+            ]
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "network",
+              "websockets",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons",
+              "network"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "cname",
+              "network"
+            ]
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "network",
+              "cname",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 57,
+        "outsideHosts": 6,
+        "tracked": 10,
+        "trackingComplete": false,
+        "cookies": 7,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 57,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 53,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 57,
+              "headerRows": 57,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. At least 10 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -1456,6 +2312,118 @@
           "pointer": "/leadArm/network/48"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 51,
+        "outsideHosts": 3,
+        "tracked": 3,
+        "trackingComplete": true,
+        "cookies": 11,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 51,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 49,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 51,
+              "headerRows": 51,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 3 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1665,6 +2633,118 @@
           "pointer": "/leadArm/network/104"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 129,
+        "outsideHosts": 12,
+        "tracked": 14,
+        "trackingComplete": true,
+        "cookies": 10,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 129,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": "/comparisonArms/0/network/90",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 112,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 137,
+              "headerRows": 129,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 14 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1884,6 +2964,118 @@
           "pointer": "/leadArm/network/45"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 48,
+        "outsideHosts": 4,
+        "tracked": 6,
+        "trackingComplete": true,
+        "cookies": 8,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 48,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 41,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 48,
+              "headerRows": 48,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 6 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -2175,6 +3367,140 @@
           "pointer": "/leadArm/network/229"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "network"
+            ]
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "network",
+              "websockets",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons",
+              "network"
+            ]
+          },
+          "consent": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "consent",
+              "consent-phase"
+            ]
+          },
+          "fingerprinting": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "fingerprinting"
+            ]
+          },
+          "cname": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "cname",
+              "network"
+            ]
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "network",
+              "cname"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 275,
+        "outsideHosts": 44,
+        "tracked": 118,
+        "trackingComplete": false,
+        "cookies": 55,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 6,
+            "analyticsComplete": false,
+            "examples": [
+              "/leadArm/beacons/0"
+            ],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 275,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": null,
+            "localPreflight": "/comparisonArms/0/network/71",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 143,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 6,
+            "analyticsComplete": false,
+            "examples": [
+              "/comparisonArms/1/beacons/0"
+            ],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 281,
+              "headerRows": 257,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "At least 6 same-site requests matched analytics or ad patterns. At least 118 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -2468,6 +3794,135 @@
           "pointer": "/leadArm/network/332"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "network"
+            ]
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "network",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons",
+              "network"
+            ]
+          },
+          "consent": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "consent",
+              "consent-phase"
+            ]
+          },
+          "fingerprinting": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "fingerprinting"
+            ]
+          },
+          "cname": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "cname",
+              "network"
+            ]
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "network",
+              "cname"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 422,
+        "outsideHosts": 45,
+        "tracked": 91,
+        "trackingComplete": false,
+        "cookies": 43,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 422,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": null,
+            "localPreflight": "/comparisonArms/0/network/109",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 328,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 396,
+              "headerRows": 354,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. At least 91 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -2704,6 +4159,169 @@
           "pointer": "/leadArm/network/184"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll"
+            ]
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll",
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll",
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll"
+            ]
+          },
+          "fingerprinting": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll",
+              "fingerprinting"
+            ]
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll"
+            ]
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "document-changed",
+              "scroll",
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 199,
+        "outsideHosts": 16,
+        "tracked": 12,
+        "trackingComplete": false,
+        "cookies": 14,
+        "cookiesComplete": false,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "gapRows": [
+              "/leadArm/loadOutcome",
+              "/leadArm/httpStatus",
+              "/leadArm/probes",
+              "/leadArm/phases",
+              "/leadArm/phases/2",
+              "/leadArm/gpcPageReadbackReason"
+            ],
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": null,
+              "recordedRequests": 199,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback",
+                "/leadArm/gpcPageReadbackReason"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": null,
+            "gapRows": [
+              "/comparisonArms/0/loadOutcome",
+              "/comparisonArms/0/httpStatus",
+              "/comparisonArms/0/probes",
+              "/comparisonArms/0/phases",
+              "/comparisonArms/0/phases/2",
+              "/comparisonArms/0/gpcPageReadbackReason"
+            ],
+            "localPreflight": "/comparisonArms/0/network/183",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": null,
+              "recordedRequests": 206,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback",
+                "/comparisonArms/0/gpcPageReadbackReason"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": null,
+            "gapRows": [
+              "/comparisonArms/1/loadOutcome",
+              "/comparisonArms/1/httpStatus",
+              "/comparisonArms/1/probes",
+              "/comparisonArms/1/phases",
+              "/comparisonArms/1/phases/2",
+              "/comparisonArms/1/gpcPageReadbackReason"
+            ],
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": null,
+              "recordedRequests": 197,
+              "headerRows": 173,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/gpcPageReadbackReason",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. At least 12 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "complete",
@@ -2918,6 +4536,123 @@
           "pointer": "/leadArm/network/139"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "fingerprinting"
+            ]
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 198,
+        "outsideHosts": 3,
+        "tracked": 5,
+        "trackingComplete": true,
+        "cookies": 3,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 198,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": "/comparisonArms/0/network/119",
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 195,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 198,
+              "headerRows": 196,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 5 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3100,6 +4835,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 23,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 23,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 23,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 23,
+              "headerRows": 23,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3243,6 +5093,121 @@
           "pointer": "/leadArm/network/7"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 32,
+        "outsideHosts": 2,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 32,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 32,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 32,
+              "headerRows": 32,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3395,6 +5360,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 49,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 49,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 49,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 49,
+              "headerRows": 49,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3555,6 +5635,120 @@
           "pointer": "/leadArm/network/38"
         }
       ],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 44,
+        "outsideHosts": 6,
+        "tracked": 10,
+        "trackingComplete": true,
+        "cookies": 4,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 44,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 35,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 44,
+              "headerRows": 44,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. 10 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3759,6 +5953,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 31,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 31,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 31,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 31,
+              "headerRows": 31,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3897,6 +6206,120 @@
       "events": [],
       "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "partial",
+            "eligible": false,
+            "gaps": [
+              "beacons"
+            ]
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 18,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 2,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 18,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 18,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": null,
+            "analyticsComplete": false,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 18,
+              "headerRows": 18,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -4052,6 +6475,118 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 16,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 1,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 16,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 16,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 16,
+              "headerRows": 16,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -4195,6 +6730,121 @@
       "events": [],
       "analyticsNote": "",
       "destinations": [],
+      "observations": {
+        "checks": {
+          "network": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "keystrokes": {
+            "status": "skipped",
+            "eligible": false,
+            "gaps": [
+              "keystrokes",
+              "input"
+            ]
+          },
+          "beacons": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "consent": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "fingerprinting": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "cname": {
+            "status": "complete",
+            "eligible": true,
+            "gaps": []
+          },
+          "policy": {
+            "status": "unavailable",
+            "eligible": false,
+            "gaps": [
+              "policy",
+              "policy-text"
+            ]
+          }
+        },
+        "typing": {
+          "fieldsTyped": 0,
+          "observedTransmissions": null
+        },
+        "recordedRequests": 6,
+        "outsideHosts": 0,
+        "tracked": 0,
+        "trackingComplete": true,
+        "cookies": 0,
+        "cookiesComplete": true,
+        "visits": [
+          {
+            "path": "/leadArm",
+            "comparisonRow": null,
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 6,
+              "headerRows": 0,
+              "evidence": [
+                "/leadArm/conditions/gpcEnabled",
+                "/leadArm/network",
+                "/leadArm/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/0",
+            "comparisonRow": "/comparisons/0",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": false,
+              "page": false,
+              "recordedRequests": 6,
+              "headerRows": 0,
+              "evidence": [
+                "/comparisonArms/0/conditions/gpcEnabled",
+                "/comparisonArms/0/network",
+                "/comparisonArms/0/gpcPageReadback"
+              ]
+            }
+          },
+          {
+            "path": "/comparisonArms/1",
+            "comparisonRow": "/comparisons/1",
+            "localPreflight": null,
+            "sameSiteRequests": 0,
+            "analyticsComplete": true,
+            "examples": [],
+            "gpc": {
+              "requested": true,
+              "page": true,
+              "recordedRequests": 6,
+              "headerRows": 6,
+              "evidence": [
+                "/comparisonArms/1/conditions/gpcEnabled",
+                "/comparisonArms/1/network",
+                "/comparisonArms/1/gpcPageReadback",
+                "/comparisonArms/1/network/0/requestHeaders/secGpc"
+              ]
+            }
+          }
+        ]
+      },
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",

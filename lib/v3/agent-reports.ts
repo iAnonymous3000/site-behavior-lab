@@ -15,7 +15,7 @@ import { checkBaseline, families, gaps, parse, sha256 } from "./measurement-cove
 import { findingsMarkdown, findingsV3 } from "./findings";
 import { readerNoticesV3 } from "./reader-notices";
 import { toPublicScanReportV3 } from "./public-report";
-import { formatProbeNameV3, formatProbeReasonV3, type ScanReportV3 } from "./schema";
+import { beaconEvidenceIssueV3, formatProbeNameV3, formatProbeReasonV3, type ScanReportV3 } from "./schema";
 
 const publication = path.join(process.cwd(), "public", "v3");
 const readPublishedFile = (file: string): Buffer => readFileSync(path.join(publication, file));
@@ -142,7 +142,17 @@ function publish(source: PublishedEntry, read: typeof readPublishedFile) {
       typing: "/leadArm/keystrokes", comparisons: "/comparisons"
     }
   };
-  return { entry, markdown, findings, report };
+  // The display reader can drop an unsupported delta or an invalid beacon.
+  // Keep the original positions for citations without exporting raw rows.
+  const sourceRows = [raw.leadArm, ...raw.comparisonArms].map((arm, i) => {
+    const matches = raw.comparisons.flatMap((c, j) =>
+      c.baselineArmId === raw.leadArm.armId && c.variantArmId === arm.armId ? [j] : []);
+    const beacons = arm.beacons.flatMap((b, j) => beaconEvidenceIssueV3(b) ? [] : [j]);
+    const projected = i === 0 ? report.leadArm : report.comparisonArms[i - 1];
+    if (arm.armId !== projected.armId || beacons.length !== projected.beacons.length) throw new Error("Check published row positions");
+    return { comparisonRow: matches.length === 1 ? "/comparisons/" + matches[0] : null, beacons };
+  });
+  return { entry, markdown, findings, report, sourceRows };
 }
 
 // Build-time consumers can select a few cited rows from the very same

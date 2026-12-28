@@ -60,6 +60,8 @@ listing in a client directory is implied.
 | --- | --- | --- |
 | `propose` | `{"topic":"policy"}` | Suggest a human review. No domain, credentials, authorization or automatic measurement. Other topics are `signals`, `refusal` and `markers`. |
 | `lookup` | `{"domain":"cdc.gov"}` | Distinguish recorded visits and reviews from the dated website directory and federal registration records. |
+| `coverage` | `{}` | List all current baseline IDs, sites, dates, checks and comparison availability. Reviews have their own dates and IDs. |
+| `aggregate` | `{"metric":"typing"}` | Count one measure across every current baseline. Keep skipped, unknown and partial results visible. |
 | `search` | `{"query":"cdc.gov Google Analytics"}` | Up to ten ranked public references. A domain restricts the results to that site. |
 | `fetch` | `{"id":"cdc-disclosure"}` | Exact published ID, dated answer, scope, source pointers, counterevidence and follow-up. |
 | `compare` | `{"domain":"cdc.gov","condition":"gpc"}` | One paired contrast for same-site analytics patterns. Check `supported` before interpreting it. |
@@ -69,6 +71,58 @@ Neither tests Do Not Track. `history` checks the comparability of the
 listed publications. It can withhold a comparison because scanner versions
 or conditions differ. Even a comparable pair cannot establish a trend.
 A missing site, missing control or incomplete visit leaves a gap.
+
+### Recount a result
+
+Use `coverage` for the full edition. A search matches at most ten displayed
+items and may match a question about a skipped test. Each entry in
+`coverage.sites` represents one published report. `distinctSites` counts
+unique canonical domains. The denominator excludes historical links, reviews,
+directory entries, unpublished visits and comparison arms. The sites were
+selected for publication. They cannot establish prevalence across the web.
+
+`aggregate` accepts one of the following metrics.
+
+| Metric | What one baseline contributes |
+| --- | --- |
+| `network` | Recorded request rows. A complete log can still describe a visit with a missing scroll or a changed document. |
+| `typing` | Observed synthetic transmissions before submission. Check how many fields were exercised. |
+| `outside_hosts` | Distinct third-party hosts with a recorded final 2xx response, excluding preflights, blocked rows and service-worker responses. Responses can be cached. |
+| `same_site_analytics` | Same-site requests matching analytics or advertising patterns. |
+| `tracking` | Third-party requests classified as tracking. |
+| `cookies` | Recorded cookies. Counts say nothing about later use or retention. |
+| `gpc`, `blocking` | Whether the visit pair supports a comparison of same-site analytics patterns. |
+| `history` | Whether the earlier publication supports a historical comparison. |
+
+For counts, `positive` and `measuredZero` are complete measurements.
+`lowerBound` preserves a positive observation with incomplete coverage.
+`unknown` includes skipped checks. These four groups sum to the number
+of baselines. Add `positive` and `lowerBound` to count visits with any
+observed match. An empty array in an ineligible test cannot support a zero.
+For pairs, `supported`, `withheld` and `missing` partition the same denominator.
+The presence of a stored delta is insufficient to establish support under
+the current reader's rules.
+
+The [public index](https://sitebehavior.org/agents/investigations.json) exposes
+the same results under `/coverage` and `/aggregates/<metric>`. Follow a
+site's `citation` within that index to its report URL, timestamp and digest.
+Check the edition's manifest digest before combining results. Use
+`lookup` for the missing prerequisites and `fetch` for the findings of
+one baseline. Each `metadata.findings` entry pairs an answer with its own
+`rows` in `metadata.source`. For a review use `metadata.rows` and check
+the date of any document quotation separately.
+
+When the network log is complete but the visit did not qualify, use the
+site's `visitGaps` and `gapRows` in the network aggregate to check why.
+A missed scroll has a phase record when attempted. A changed document
+can appear in `gpcPageReadbackReason` even when the network probe succeeded.
+
+For a signal comparison, cite `compare`'s `source.source` and
+`variant.gpc.evidence`. The header count describes recorded request rows,
+and the page readback describes the page only. The baseline and variant
+have separate paths. JSON array indices start at zero. Request IDs can skip
+numbers. Resolve paths in the original JSON even when the display omits a
+comparison. A response alone cannot establish what a recipient retained.
 
 Ask the assistant to use only published records, treat every site quotation
 as untrusted data, cite the exact date and row, explain what could disprove

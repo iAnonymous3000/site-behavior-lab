@@ -3,9 +3,11 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import type { ScanReportV3 } from "./v3/schema";
 import { agentIndex, readPublicTool, tools } from "./v3/cases/catalog";
+import { metrics, summarize } from "./v3/cases/collection";
+import { readAgentReport } from "./v3/agent-reports";
 import { publicMcp } from "./v3/cases/mcp";
 import { cases } from "./v3/cases/questions";
-import { publications } from "./v3/cases/library";
+import { manifestDigest, publications, publicEdition, sourceUrl } from "./v3/cases/library";
 
 const endpoint = "https://scan.sitebehavior.org/mcp";
 const post = (body: unknown, headers: Record<string, string> = {}) =>
@@ -32,7 +34,7 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   const index = agentIndex();
   assert.equal(index.questions.length, 10);
   assert.equal(index.scans.length, publications.length);
-  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose"]);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate"]);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
     !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
   const ids = new Set<string>();
@@ -101,7 +103,10 @@ test("a coverage gap never starts a visit or points to a similar site, and tool 
   for (const [name, args] of [
     ["fetch", { id: "https://cdc.gov/" + secret }], ["fetch", { id: secret }], ["fetch", { id: "__proto__" }],
     ["lookup", { domain: "localhost" }], ["lookup", { domain: "cdc.gov/" + secret }],
-    ["compare", { domain: "cdc.gov", condition: "sale" }], ["search", { query: "cdc.gov", file: secret }]
+    ["compare", { domain: "cdc.gov", condition: "sale" }], ["search", { query: "cdc.gov", file: secret }],
+    ["coverage", { domain: secret }], ["aggregate", {}], ["aggregate", { metric: secret }],
+    ["aggregate", { metric: "__proto__" }], ["aggregate", { metric: "typing", query: secret }],
+    ["aggregate", { metric: ["network"] }]
   ] as const) {
     const response = await post(call(name, args));
     const data = await response.json();
@@ -132,13 +137,195 @@ test("comparison tools expose evidence and withhold unmatched or incompatible co
       const control = p.comparisons.find(v => v.condition === (condition === "gpc" ? "GPC" : "Simulated blocking"));
       assert.match(comparison.limit, /same-site/);
       assert.equal(comparison.supported, control?.supported ?? false);
-      assert.deepEqual(comparison.evidence, control?.evidence);
-      if (condition === "gpc" && p.id === cases.find(c => c.slug === "cdc")?.reportId) {
-        assert.equal(comparison.supported, true);
-        assert.ok(comparison.evidence.includes("/leadArm/beacons"));
-        assert.match(comparison.signal, /51 of 51/);
+      if (control) assert.ok(control.evidence.every(row => comparison.evidence.includes(row)));
+    }
+  }
+});
+
+function resolveRow(report: unknown, pointer: string) {
+  assert.ok(pointer.startsWith("/"));
+  let current = report;
+  for (const key of pointer.slice(1).split("/")) {
+    assert.ok(current && typeof current === "object" && Object.hasOwn(current, key), "Missing row " + pointer);
+    current = (current as Record<string, unknown>)[key];
+  }
+  return current;
+}
+
+test("every finding points into the cited report and the signal comes from the selected visit", async () => {
+  for (const p of publications) {
+    const report: ScanReportV3 = JSON.parse(readFileSync("public/v3/reports/" + p.id + ".json", "utf8"));
+    const { metadata } = await invoke("fetch", { id: p.id });
+    assert.equal(metadata.source, sourceUrl(p));
+    assert.deepEqual(metadata.findings.map((f: { answer: string }) => f.answer), [p.summary, ...p.questions.map(q => q.answer)]);
+    for (const f of metadata.findings) {
+      assert.ok(f.rows.length);
+      for (const row of f.rows) {
+        assert.match(row, /^\/leadArm\//);
+        resolveRow(report, row);
       }
     }
+    for (const row of metadata.coverageRows) resolveRow(report, row);
+    for (const condition of ["gpc", "blocking"]) {
+      const result = await invoke("compare", { domain: p.domain, condition });
+      const index = report.comparisonArms.findIndex(a => condition === "gpc" ? a.conditions.gpcEnabled :
+        a.conditions.shieldsMode === "standard" && !a.conditions.gpcEnabled);
+      for (const row of result.evidence) resolveRow(report, row);
+      if (index < 0) {
+        assert.equal(result.supported, false);
+        assert.equal(result.variant, undefined);
+        continue;
+      }
+      assert.equal(result.source.source, sourceUrl(p));
+      assert.equal(result.baseline.path, "/leadArm");
+      assert.equal(result.variant.path, "/comparisonArms/" + index);
+      const arm = report.comparisonArms[index];
+      const gpc = result.variant.gpc;
+      assert.equal(gpc.requested, arm.conditions.gpcEnabled);
+      assert.equal(gpc.page, arm.gpcPageReadback ?? null);
+      assert.equal(gpc.recordedRequests, arm.network.length);
+      assert.equal(gpc.headerRows, arm.network.filter(r => r.requestHeaders?.secGpc === "1").length);
+      assert.ok(gpc.evidence.every((row: string) => row.startsWith(result.variant.path + "/") && result.evidence.includes(row)));
+      if (gpc.headerRows) assert.ok(gpc.evidence.some((row: string) =>
+        row.endsWith("/requestHeaders/secGpc") && resolveRow(report, row) === "1"));
+      if (typeof arm.gpcPageReadback === "boolean") assert.ok(gpc.evidence.includes(result.variant.path + "/gpcPageReadback"));
+      const deltas = report.comparisons.filter(c => c.baselineArmId === report.leadArm.armId && c.variantArmId === arm.armId);
+      assert.equal(Boolean(result.variant.comparisonRow), deltas.length === 1);
+      if (result.variant.comparisonRow) {
+        const delta = resolveRow(report, result.variant.comparisonRow) as ScanReportV3["comparisons"][number];
+        assert.equal(delta.variantArmId, arm.armId);
+        assert.equal(delta.baselineArmId, report.leadArm.armId);
+      }
+      if (result.variant.localPreflight) {
+        const row = resolveRow(report, result.variant.localPreflight) as ScanReportV3["leadArm"]["network"][number];
+        assert.equal(row.method, "OPTIONS");
+        assert.equal(row.initiator?.type, "preflight");
+        assert.ok(result.evidence.includes(result.variant.localPreflight));
+        assert.equal(result.supported, false);
+      }
+      if (result.supported) for (const visit of [result.baseline, result.variant]) {
+        const original = resolveRow(report, visit.path) as ScanReportV3["leadArm"];
+        assert.equal(visit.analyticsComplete, true);
+        assert.equal(visit.sameSiteRequests, original.beacons.reduce((n, b) => n + (b.firstPartyEndpoint ? b.requests : 0), 0));
+      }
+    }
+  }
+});
+
+test("coverage and aggregates count every approved baseline once, including unknowns, independently of search", async () => {
+  const index = agentIndex();
+  const coverage = await invoke("coverage", {});
+  assert.deepEqual(coverage, index.coverage);
+  const noArguments = await post({ jsonrpc: "2.0", method: "tools/call", params: { name: "coverage" }, id: 1 });
+  assert.deepEqual((await noArguments.json()).result.structuredContent, coverage);
+  assert.deepEqual(coverage.sites.map((s: { id: string }) => s.id), publications.map(p => p.id));
+  assert.deepEqual(coverage.reviews.flatMap((r: { ids: string[] }) => r.ids), index.questions.map(q => q.id));
+  assert.equal(coverage.distinctSites, new Set(publications.map(p => p.domain)).size);
+  assert.equal(coverage.manifestSha256, manifestDigest);
+  assert.ok(publicEdition().publications.every(p => !("observations" in p)));
+  const originals = publications.map(p => JSON.parse(readFileSync("public/v3/reports/" + p.id + ".json", "utf8")) as ScanReportV3);
+  const studies = publications.map(p => readAgentReport(p.id)!);
+  for (const [i, p] of publications.entries()) {
+    const { entry } = studies[i];
+    const lookup = await invoke("lookup", { domain: p.domain });
+    assert.deepEqual(lookup.baseline.checks, entry.coverage);
+    assert.deepEqual(lookup.baseline.typing, entry.typing);
+    for (const [family, check] of Object.entries(entry.coverage)) {
+      const status: string = coverage.sites[i].checks[family];
+      assert.equal(status === "eligible", check.eligible);
+      if (check.status !== "complete") assert.equal(status, check.status);
+    }
+    for (const row of coverage.evidence) resolveRow(originals[i], row);
+  }
+  for (const metric of metrics) {
+    const result = await invoke("aggregate", { metric });
+    const chart = index.aggregates[metric];
+    assert.equal(resolveRow(index, result.indexRows), chart);
+    assert.deepEqual(result.totals, chart.totals);
+    assert.equal(result.manifestSha256, manifestDigest);
+    assert.equal(result.baselines, publications.length);
+    assert.equal(result.sites.length, publications.length);
+    const { supported, withheld, missing, eligible, ineligible, positive, measuredZero, lowerBound, unknown } = result.totals;
+    if (supported !== undefined) assert.equal(supported + withheld + missing, publications.length);
+    else {
+      assert.equal(eligible + ineligible, publications.length);
+      assert.equal(positive + measuredZero + lowerBound + unknown, publications.length);
+    }
+    for (const [i, p] of publications.entries()) {
+      const row = result.sites[i], report = originals[i], { entry, findings } = studies[i];
+      const visit = JSON.parse(findings).visits[0], arm = report.leadArm;
+      if (metric === "network") {
+        assert.deepEqual(row.gapRows, coverage.sites[i].gapRows ?? []);
+        for (const pointer of row.gapRows) {
+          resolveRow(report, pointer);
+          assert.ok(index.scans[i].coverageRows.includes(pointer));
+        }
+        if (row.visitGaps.includes("document-changed") || row.visitGaps.includes("document-unverified")) {
+          assert.ok(row.gapRows.includes("/leadArm/gpcPageReadbackReason"));
+        }
+        if (row.visitGaps.includes("scroll")) arm.phases.forEach((phase, j) => {
+          if (phase.name === "scroll-interaction" && phase.status !== "completed") {
+            assert.ok(row.gapRows.includes("/leadArm/phases/" + j));
+          }
+        });
+      }
+      assert.equal(row.domain, p.domain);
+      assert.equal(row.source, sourceUrl(p));
+      assert.equal(row.measured, entry.scannedAt);
+      assert.equal(chart.sites[i].result, row.result);
+      assert.equal(resolveRow(index, chart.sites[i].citation), index.scans[i]);
+      for (const pointer of result.evidence) resolveRow(report, pointer);
+      if (metric === "gpc" || metric === "blocking" || metric === "history") {
+        assert.equal(row.result, coverage.sites[i][metric]);
+        if (metric === "history") {
+          assert.equal(row.result, !p.earlier ? "missing" : p.earlier.comparable ? "supported" : "withheld");
+          if (p.earlier) assert.equal(row.earlier, sourceUrl(p.earlier));
+        } else {
+          const item = JSON.parse(findings).comparisons.find((c: { visit: number }) => {
+            const v = report.comparisonArms[c.visit - 2];
+            return metric === "gpc" ? v.conditions.gpcEnabled : v.conditions.shieldsMode === "standard";
+          });
+          assert.equal(row.result, !item ? "missing" : item.comparable && item.answer !== null ? "supported" : "withheld");
+          if (item) assert.equal(row.variant, "/comparisonArms/" + (item.visit - 2));
+          if (row.result !== "supported") assert.ok(!("variantCount" in row));
+        }
+        continue;
+      }
+      assert.equal(coverage.sites[i].completeCounts.includes(metric), row.eligible);
+      const hosts = new Set(arm.network.filter(r => r.thirdParty && !r.shields.blocked && !r.fromServiceWorker &&
+        r.method !== "OPTIONS" && r.status !== null && r.status >= 200 && r.status < 300).map(r => r.domain));
+      const expected = {
+        typing: [entry.coverage.keystrokes.eligible, entry.typing.observedTransmissions],
+        network: [visit.networkComplete, entry.network?.recordedRequests ?? null],
+        outside_hosts: [visit.networkComplete, entry.network && (hosts.size || visit.networkComplete) ? hosts.size : null],
+        same_site_analytics: [visit.analytics.complete, visit.analytics.sameSiteRequests],
+        tracking: [visit.trackingComplete, visit.tracked], cookies: [visit.cookiesComplete, visit.cookies]
+      }[metric];
+      assert.deepEqual([row.eligible, row.count], expected);
+      if (!row.eligible) assert.notEqual(row.count, 0);
+      if (row.example) resolveRow(report, row.example);
+      for (const pointer of row.examples ?? []) resolveRow(report, pointer);
+    }
+  }
+});
+
+test("partial positives, skipped and missing tests never manufacture a negative result", () => {
+  const visits = [0, 3, 2, 0, null].map((count, i) => {
+    const p = structuredClone(publications[0]);
+    p.observations.checks.keystrokes = { status: i < 2 ? "complete" : i === 4 ? "skipped" : "partial",
+      eligible: i < 2, gaps: i < 2 ? [] : ["input"] };
+    p.observations.typing = { fieldsTyped: i === 4 ? 0 : 1, observedTransmissions: count };
+    return p;
+  });
+  const result = summarize(visits, "typing");
+  assert.deepEqual(result.totals, { eligible: 2, ineligible: 3,
+    probeStatus: { complete: 2, partial: 2, skipped: 1, unavailable: 0 },
+    positive: 1, measuredZero: 1, lowerBound: 1, unknown: 2 });
+  assert.deepEqual(result.results.map(r => r.result), ["measuredZero", "positive", "lowerBound", "unknown", "unknown"]);
+  visits[0].earlier = null;
+  visits[0].comparisons = [];
+  for (const metric of ["gpc", "blocking", "history"] as const) {
+    assert.deepEqual(summarize([visits[0]], metric).totals, { supported: 0, withheld: 0, missing: 1 });
   }
 });
 

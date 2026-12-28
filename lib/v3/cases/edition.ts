@@ -4,6 +4,7 @@ import { directoryAgency, federalRegistration } from "../federal-registry";
 import type index from "./publications.json";
 import { reviewedCase, sourceAt, type PublicCase } from "./questions";
 import type { Example } from "./examples";
+import type { Family } from "../coverage";
 
 export type Earlier = {
   id: string; measured: string; scanner: string; sha256: string; revision: string;
@@ -11,14 +12,27 @@ export type Earlier = {
 };
 type Edition = typeof index.items[number];
 type Question = Omit<Edition["questions"][number], "examples"> & { examples: Example[] };
-export type Published = Omit<Edition, "revision" | "earlier" | "questions"> & {
-  revision: string | null; earlier: Earlier | null; questions: Question[];
+// A particular edition can have no eligible typing tests, no partial counts,
+// or no witnessed signals. Don't infer nullability from today's examples.
+export type Observations = {
+  checks: Record<Family, { status: string; eligible: boolean; gaps: string[] }>;
+  typing: { fieldsTyped: number; observedTransmissions: number | null };
+  recordedRequests: number | null; outsideHosts: number | null;
+  tracked: number | null; trackingComplete: boolean; cookies: number | null; cookiesComplete: boolean;
+  visits: {
+    path: string; comparisonRow: string | null; gapRows?: string[]; localPreflight: string | null; sameSiteRequests: number | null;
+    analyticsComplete: boolean; examples: string[];
+    gpc: { requested: boolean; page: boolean | null; headerRows: number; recordedRequests: number; evidence: string[] };
+  }[];
+};
+export type Published = Omit<Edition, "revision" | "earlier" | "questions" | "observations"> & {
+  revision: string | null; earlier: Earlier | null; questions: Question[]; observations: Observations;
 };
 export type CaseRows = Record<string, Record<string, string>>;
 
 // Only the fields rendered by the private, offline search. The public
 // connector also uses the complete publication index and raw row counts.
-export type Baseline = Omit<Published, "destinations" | "networkTotalsComplete" | "networkStatus" | "visitGaps" | "questions"> & {
+export type Baseline = Omit<Published, "destinations" | "networkTotalsComplete" | "networkStatus" | "visitGaps" | "questions" | "observations"> & {
   questions: (Pick<Question, "answer" | "evidence" | "examples"> & {
     prompt: Pick<Question, "topic" | "question" | "limit">;
   })[];

@@ -254,7 +254,7 @@ test("a partial same-version comparison explains skipped testing and the remaini
 test("the rendered public edition reproduces every lookup, example and correction offline", () => {
   const edition = publicEdition();
   const expected = snapshot.items.map(({ destinations: _d, networkTotalsComplete: _t, networkStatus: _n,
-    visitGaps: _g, questions, ...item }) => ({
+    visitGaps: _g, observations: _o, questions, ...item }) => ({
     ...item, questions: questions.map(({ exampleRequests: _r, topic, question, limit, ...q }) =>
       ({ prompt: { topic, question, limit }, ...q }))
   }));

@@ -66,16 +66,23 @@ export default function AgentsPage() {
             rows and explain what each can establish. Check the dates and tell me what remains unknown.
           </blockquote>
           <ol>
-            <li>Use <code>lookup</code> for coverage and <code>search</code> with a public domain and topic.</li>
+            <li>Use <code>lookup</code> for one site and <code>search</code> with a public domain and topic.</li>
             <li>Use <code>fetch</code> with an exact result ID. Check the answer against its dated document and original rows.</li>
             <li>Use <code>compare</code> with <code>gpc</code>, <code>blocking</code> or <code>history</code>.
-              Respect missing evidence and withheld comparisons. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
+              Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
             <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}
               <code>refusal</code>, <code>policy</code> or <code>markers</code>. The link opens a review page.
               A person must enter the domain, review the checks and authorize the visits.</li>
           </ol>
           <p>Check your answer against the <a href={base + "/investigate/cases/cdc/#cdc-disclosure"}>CDC review</a>.
             Each query uses a published snapshot. The connector cannot start visits, open private cases or retrieve arbitrary URLs.</p>
+          <h3 id="collection">Count across the collection</h3>
+          <p>Use <code>coverage</code> to list every current baseline, date and available check.
+            Use <code>aggregate</code> for a count, such as how many visits supported a GPC comparison.
+            Search returns at most ten matches and can include skipped checks.</p>
+          <p>In the <a href={base + "/agents/investigations.json"}>collection index</a>, choose a metric under{" "}
+            <code>aggregates</code>. Follow each site’s citation to its original report under <code>scans</code>.
+            Keep partial counts separate from complete counts. A skipped test leaves the answer unknown.</p>
           <p>
             <strong>Use public information only.</strong> Your AI provider can see your prompt and results.
             The Lab’s Cloudflare Worker receives tool arguments and connection metadata from the calling client.

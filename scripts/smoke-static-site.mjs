@@ -2160,6 +2160,16 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
       !reviews.tools.every(tool => tool.annotations.readOnlyHint) || reviews.questions.length < 10) {
     fail("the public connector guide and evidence catalogue must match the exported scans");
   }
+  const metrics = reviews.tools.find(t => t.name === "aggregate")?.inputSchema?.properties?.metric?.enum;
+  if (!reviews.tools.some(t => t.name === "coverage") || !guide.includes("aggregate") ||
+      reviews.coverage?.manifestSha256 !== index.manifestSha256 || reviews.coverage.baselines !== index.reports.length ||
+      !metrics?.includes("typing") || !metrics.includes("gpc") ||
+      metrics.some(metric => reviews.aggregates[metric]?.sites?.length !== index.reports.length ||
+        reviews.aggregates[metric].sites.some((row, i) => row.citation !== "/scans/" + i || row.domain !== reviews.scans[i].domain)) ||
+      reviews.aggregates.typing.totals.eligible !== index.reports.filter(r => r.coverage.keystrokes.eligible).length ||
+      reviews.aggregates.typing.totals.measuredZero !== index.reports.filter(r => r.typing.observedTransmissions === 0).length) {
+    fail("collection counts or citations disagree with published baseline coverage");
+  }
   for (const q of reviews.questions) {
     const url = new URL(q.url);
     if (url.origin !== "https://sitebehavior.org" || !/^\/investigate\/cases\/[a-z]+\/$/.test(url.pathname) ||
