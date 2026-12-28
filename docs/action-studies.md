@@ -112,13 +112,16 @@ exclusive new file. Exit 3 during capture means some steps were incomplete
 or skipped. Local action files are a separate protocol from published
 scanner visits and the existing journey files.
 
-Each round opens disposable Chromium contexts behind the guarded proxy. With
+The command requires a working Chromium sandbox. Each round opens disposable
+Chromium contexts behind the guarded proxy. With
 consent enabled it runs untouched, reject and accept profiles. A second round
 reverses both profile and task order. Each profile visits the choices page,
 waits or clicks, then opens the page again in the same profile. Each task
 runs in a fresh tab of that profile. Set `consent` to `null` to run only
 activities and omit `--allow-choices`. Use an empty task list to test choices
 alone. A challenge, failed step or missing permission stops further action.
+The page can update its browser history state at the same URL. A different
+URL, a second document or an unexpected reload stops the run.
 
 - Both buttons must be visible, enabled native buttons outside a form with
   type `button`, separate IDs and the labels “Accept all” and “Reject all”
@@ -147,7 +150,8 @@ alone. A challenge, failed step or missing permission stops further action.
 
 For a controlled loopback fixture only, add `--allow-loopback` and use the
 exact `http://127.0.0.1:PORT` origin on an unprivileged port. This keeps
-the proxy and limits the test to that fixture. To run the included local
+the proxy and limits the test to that fixture. An off-origin resource
+request leaves a proxy gap. To run the included local
 experiment after compiling tests, use
 `node --test .unit-test-dist/lib/v3-actions-browser.test.js`. It checks
 the browser against HTTP receipts and exercises failed and skipped paths.

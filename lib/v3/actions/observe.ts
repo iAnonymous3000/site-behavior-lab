@@ -131,12 +131,13 @@ export async function observe(page: Page, p: ActionPlan, condition: Condition, o
   const context = page.context();
   const guard = async (route: Route) => {
     const req = route.request();
-    let allowed = !signal.aborted && !o.gap && (!isFixture(p) || new URL(req.url()).origin === p.origin);
+    const outsideFixture = isFixture(p) && new URL(req.url()).origin !== p.origin;
+    let allowed = !signal.aborted && !o.gap && !outsideFixture;
     if (req.isNavigationRequest()) {
       allowed &&= !sent && req.method() === "GET" && req.url() === target.href;
       sent = true;
     }
-    if (!allowed) gap("unexpected-navigation");
+    if (!allowed) gap(outsideFixture && !req.isNavigationRequest() ? "proxy" : "unexpected-navigation");
     await (allowed ? route.continue() : route.abort()).catch(() => gap("incomplete"));
   };
   const verify = () => {
@@ -144,11 +145,6 @@ export async function observe(page: Page, p: ActionPlan, condition: Condition, o
     if (page.url() !== target.href) gap("unexpected-navigation");
     check(!o.gap);
   };
-  page.on("framenavigated", frame => {
-    if (frame !== page.mainFrame()) return;
-    if (loaded || frame.url() !== target.href) gap("unexpected-navigation");
-    loaded = true;
-  });
   page.on("popup", popup => { gap("unexpected-navigation"); void popup.close().catch(() => {}); });
   page.on("download", file => { gap("unexpected-navigation"); void file.cancel().catch(() => {}); });
   page.on("dialog", dialog => { gap("control"); void dialog.dismiss().catch(() => {}); });
@@ -160,6 +156,23 @@ export async function observe(page: Page, p: ActionPlan, condition: Condition, o
     // Playwright route handlers see only the first hop of a redirect.
     // Stop 3xx documents before the browser can follow a new destination.
     const session = await context.newCDPSession(page);
+    // A router can replace history state on startup without leaving this
+    // document or changing its URL. Count commits separately. Never allow
+    // a second document, or even a transient history change to another URL.
+    let mainFrameId: string | undefined;
+    session.on("Page.frameNavigated", ({ frame }) => {
+      if (frame.parentId) return;
+      if (loaded || frame.url !== target.href) gap("unexpected-navigation");
+      mainFrameId = frame.id;
+      loaded = true;
+    });
+    session.on("Page.navigatedWithinDocument", event => {
+      if (event.frameId === mainFrameId && event.url !== target.href) gap("unexpected-navigation");
+    });
+    session.on("Page.documentOpened", ({ frame }) => {
+      if (!frame.parentId) gap("unexpected-navigation");
+    });
+    await session.send("Page.enable");
     session.on("Fetch.requestPaused", event => {
       const status = event.responseStatusCode;
       const redirect = status !== undefined && status >= 300 && status < 400;

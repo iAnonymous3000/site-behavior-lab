@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { chromium, type LaunchOptions } from "playwright";
+import { chromiumSandboxEnabled } from "./chromium-sandbox";
 import { runSblCli } from "./v3/cli";
 import { actionFindings, actionMarkdown } from "./v3/actions/findings";
 import { parseActionPlan, readActions, schedule, type Recording } from "./v3/actions/protocol";
@@ -41,6 +43,14 @@ test("action plans are data only, scoped, bounded and counterbalanced", async ()
 });
 
 async function site(t: TestContext) {
+  // The shipped command requires Chromium's sandbox, including for local
+  // plans. Only this test-owned loopback site uses the Linux fixture policy
+  // on runners without sandbox support. Still launch the real browser.
+  const launch = chromium.launch.bind(chromium);
+  t.mock.method(chromium, "launch", async (options: LaunchOptions) => {
+    assert.equal(options.chromiumSandbox, true);
+    return launch({ ...options, chromiumSandbox: process.platform !== "linux" || chromiumSandboxEnabled() });
+  });
   const hits: string[] = [];
   const server = createServer((req, res) => {
     const path = req.url!.split("?")[0];
@@ -51,12 +61,15 @@ async function site(t: TestContext) {
     if (path.startsWith("/receipt/")) { res.writeHead(204); res.end(); return; }
     res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
     const content: Record<string, string> = {
-      "/read": '<article style="height:3300px">Synthetic long article</article><script>addEventListener("scroll",()=>fetch("/receipt/read"),{once:true})</script>',
+      "/read": '<article style="height:3300px">Synthetic long article</article><script>history.replaceState({ready:true},"",location.href);addEventListener("scroll",()=>fetch("/receipt/read"),{once:true})</script>',
       "/find": '<input type=search id=query oninput="if(value.length===19)fetch(&quot;/receipt/query?q=&quot;+value)">',
       "/form": '<form action="/unplanned"><input type=text id=field oninput="if(value.length===19)fetch(&quot;/receipt/field&quot;,{method:&quot;POST&quot;,body:value})"></form>',
       "/play": '<button type=button id=begin onclick="document.getElementById(&quot;playing&quot;).hidden=false;fetch(&quot;/receipt/play&quot;)">Play</button><div hidden id=playing>Started</div>',
       "/blocked": '<button type=submit id=begin onclick="fetch(&quot;/unplanned&quot;)">Play</button><div hidden id=playing>Started</div>',
       "/focus": '<input type=text id=field oninput="this.blur()"><input type=password>',
+      "/moved": '<script>history.pushState({},"","/unplanned");history.replaceState({},"","/moved")</script>',
+      "/reload": '<script>location.reload()</script>',
+      "/outside": '<script>fetch("http://localhost:"+location.port+"/unplanned").catch(()=>{})</script>',
       "/challenge": '<div>Verify you are human. Checking your browser.</div>',
       "/choices": '<button type=button id=allow onclick="save(1)">Accept all</button><button type=button id=decline onclick="save(0)">Reject all</button>',
       "/wrong": '<button type=button id=allow onclick="save(1)">Accept all</button><button type=button id=decline onclick="save(1)">Reject all</button>'
@@ -150,10 +163,12 @@ test("wrong choices, challenges, redirects and non-Play controls stop the matrix
   assert.ok(actionFindings(file, "0".repeat(64)).comparisons.every(c => c.rejectMinusAccept === null));
   assert.match(actionMarkdown(actionFindings(file, "0".repeat(64))), /withheld because this step was incomplete/);
   for (const [path, reason] of [["/refused", "navigation"], ["/challenge", "challenge"],
+    ["/moved", "unexpected-navigation"], ["/reload", "unexpected-navigation"], ["/outside", "proxy"],
     ["/redirect", "unexpected-navigation"], ["/blocked", "activity"], ["/focus", "activity"]]) {
     const task = path === "/focus" ? recipe.tasks[2] : recipe.tasks[3];
     const result = await runActions({ ...recipe, origin, consent: null, tasks: [{ ...task, path }, recipe.tasks[0]] }, options);
     assert.deepEqual(result.profiles[0].visits.map(v => v.gap), [reason, "skipped"]);
   }
+  assert.equal(hits.filter(p => p === "/reload").length, 1);
   assert.ok(!hits.includes("/unplanned") && !hits.includes("/read"));
 });
