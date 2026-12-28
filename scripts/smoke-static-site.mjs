@@ -3,7 +3,7 @@
 import { createServer } from "node:http";
 import { assertV3ActionContrast, openV3Exports } from "./v3-report-acceptance.mjs";
 import { checkOnline, watchWebStorage } from "./smoke-online-investigation.mjs";
-import { checkInvestigation, checkPractice, checkPublishedStudy } from "./smoke-investigate.mjs";
+import { checkActivityStudies, checkInvestigation, checkPractice, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -337,6 +337,8 @@ async function main() {
     const inspectionFile = path.join(outDir, "v3", "reports", inspectionSeed.reportId + ".json");
     await checkInvestigation(browser, baseUrl, JSON.parse(await readFile(inspectionFile, "utf8")), assertNoSeriousAxeViolations);
     pass("investigation opens, filters, compares, exports and clears files offline without sending or persisting evidence");
+    await checkActivityStudies(browser, baseUrl, assertNoSeriousAxeViolations);
+    pass("activity library shows only supported choice pairs and reflows on mobile without contacting publishers");
     if (liveScanApiBase) {
       await checkOnline(browser, baseUrl, liveScanApiBase, assertNoSeriousAxeViolations);
       const completed = JSON.parse(await readFile(new URL("./fixtures/smoke-online-complete.json", import.meta.url), "utf8"));
@@ -2177,6 +2179,22 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
         !(await readFile(path.join(outDir, url.pathname, "index.html"), "utf8")).includes('id="' + q.id + '"')) {
       fail("public case link is missing for " + q.id);
     }
+  }
+  const activityPage = await readFile(path.join(outDir, "investigate", "actions", "index.html"), "utf8");
+  if (!reviews.tools.some(tool => tool.name === "check_action") || !guide.includes("check_action") ||
+      !reviews.actionStudies?.length || !reviews.archivedVisits?.length ||
+      reviews.coverage.activities.archive.attempted !== reviews.archivedVisits.length) {
+    fail("missing activity or archive index");
+  }
+  for (const s of reviews.actionStudies) {
+    if (s.url !== "https://sitebehavior.org/investigate/actions/#" + s.id ||
+        !activityPage.includes('id="' + s.id + '"') || !activityPage.includes('href="' + s.source.replaceAll("&", "&amp;") + '"')) {
+      fail("activity study or source is missing for " + s.id);
+    }
+  }
+  for (const v of reviews.archivedVisits) {
+    const bytes = await readFile(path.join(outDir, "reports", v.id + ".json"));
+    if (createHash("sha256").update(bytes).digest("hex") !== v.sha256) fail("archive bytes disagree for " + v.id);
   }
   pass("public connector catalogue and dated review links match the site");
   const links = new Set([...guide.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(m => new URL(m[1], guideUrl).href));

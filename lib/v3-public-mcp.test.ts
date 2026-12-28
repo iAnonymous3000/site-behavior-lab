@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import type { NetworkRequestRecord } from "./types";
+import { actionNames, choiceResult, studies, studyPage } from "./v3/cases/action-studies";
 import type { ScanReportV3 } from "./v3/schema";
 import { agentIndex, readPublicTool, tools } from "./v3/cases/catalog";
 import { metrics, summarize } from "./v3/cases/collection";
@@ -34,7 +37,7 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   const index = agentIndex();
   assert.equal(index.questions.length, 10);
   assert.equal(index.scans.length, publications.length);
-  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate"]);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate", "check_action"]);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
     !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
   const ids = new Set<string>();
@@ -103,6 +106,8 @@ test("a coverage gap never starts a visit or points to a similar site, and tool 
   for (const [name, args] of [
     ["fetch", { id: "https://cdc.gov/" + secret }], ["fetch", { id: secret }], ["fetch", { id: "__proto__" }],
     ["lookup", { domain: "localhost" }], ["lookup", { domain: "cdc.gov/" + secret }],
+    ["check_action", { domain: "cdc.gov", action: secret }], ["check_action", { domain: "https://cdc.gov", action: "form" }],
+    ["check_action", { domain: "cdc.gov", action: "search", query: secret }],
     ["compare", { domain: "cdc.gov", condition: "sale" }], ["search", { query: "cdc.gov", file: secret }],
     ["coverage", { domain: secret }], ["aggregate", {}], ["aggregate", { metric: secret }],
     ["aggregate", { metric: "__proto__" }], ["aggregate", { metric: "typing", query: secret }],
@@ -151,6 +156,139 @@ function resolveRow(report: unknown, pointer: string) {
   }
   return current;
 }
+
+test("each activity has one citable record with a publisher and an explicit scope", async () => {
+  const index = agentIndex();
+  const ids = [...index.scans, ...index.questions, ...index.actionStudies, ...index.archivedVisits].map(d => d.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const mozilla = readFileSync("docs/experiments/reference/mozilla.json");
+  for (const record of index.actionStudies) {
+    const { domain, action, id, coverage, source, kind, scope, finding, locator, limit, publisher } = record;
+    assert.match(source, /^https:\/\//);
+    assert.ok(actionNames[action] && scope && finding && locator && limit && publisher);
+    assert.equal(coverage === "context", kind === "statement");
+    assert.equal(record.url, studyPage + "#" + id);
+    const answer = await invoke("check_action", { domain, action });
+    assert.deepEqual(answer.studies.find((s: { id: string }) => s.id === id), record);
+    assert.ok(answer.studies.every((s: { action: string }) => s.action === action));
+    const doc = await invoke("fetch", { id });
+    assert.deepEqual(doc.metadata, record);
+    assert.ok(doc.text.includes(limit) && doc.text.includes(finding) && doc.text.includes(source));
+    assert.ok((await invoke("search", { query: domain + " " + action })).results.some((r: { id: string }) => r.id === id));
+    if (kind === "lab") {
+      const bytes = domain === "mozilla.org" ? mozilla : readFileSync("public" + new URL(source).pathname);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), record.sha256);
+      assert.ok(record.rows?.length);
+      for (const row of record.rows) resolveRow(JSON.parse(bytes.toString()), row);
+    }
+  }
+  for (const [query, domain] of [["PBS kids games", "pbskids.org"], ["National Weather Service", "weather.gov"],
+    ["wikipedia article", "wikipedia.org"], ["DuckDuckGo search", "duckduckgo.com"], ["bbc.com Mozilla", "bbc.com"]]) {
+    const refs = (await invoke("search", { query })).results;
+    assert.ok(refs.length);
+    for (const ref of refs) assert.equal((await invoke("fetch", { id: ref.id })).metadata.domain, domain);
+  }
+  const absent = await invoke("check_action", { domain: "unknown.example.org", action: "game" });
+  assert.equal(absent.studyCoverage, "missing");
+  assert.deepEqual(absent.studies, []);
+  assert.ok(!JSON.stringify(absent).includes("unknown.example.org"));
+  const typed = await invoke("check_action", { domain: "target.com", action: "form" });
+  assert.equal(typed.typing.check.status, "skipped");
+  assert.equal(typed.typing.observedTransmissions, null);
+  assert.ok(typed.probeSource.rows.length > 0);
+  assert.equal((await invoke("check_action", { domain: "pbskids.org", action: "game" })).studyCoverage, "partial");
+  const play = await invoke("check_action", { domain: "quickdraw.withgoogle.com", action: "game" });
+  assert.equal(play.studyCoverage, "observed");
+  assert.match(play.studies[0].finding, /drawing strokes/);
+  assert.equal((await invoke("check_action", { domain: "withgoogle.com", action: "game" })).studyCoverage, "missing");
+  const cart = await invoke("check_action", { domain: "walmart.com", action: "shopping" });
+  assert.equal(cart.studyCoverage, "observed");
+  assert.match(cart.studies[0].finding, /view.+cart/);
+  assert.equal(cart.studies[0].measured, null);
+  assert.equal(cart.studies[0].published, "2023-06-30");
+  const pair = await invoke("search", { query: "walmart.com and kroger.com cart" });
+  assert.deepEqual(pair.results, []);
+  assert.match(pair.scope, /one public domain/);
+  const article = await invoke("check_action", { domain: "clevelandclinic.org", action: "article" });
+  assert.equal(article.studyCoverage, "missing");
+  assert.match(article.relatedPageOnly.limit, /did not perform/);
+  assert.equal(article.relatedPageOnly.networkTotalsComplete, false);
+  assert.ok(article.relatedPageOnly.destinations.some((r: { label: string }) => r.label.startsWith("Optimizely")));
+  assert.ok(!(await invoke("search", { query: "wikipedia.org" })).results[0].title.includes("Archive"));
+  assert.match((await invoke("search", { query: "DuckDuckGo homepage Google" })).results[0].title, /baseline/);
+  assert.equal((await invoke("search", { query: "Etsy Facebook" })).total, 1);
+  assert.match((await invoke("search", { query: "reject all cookies" })).results[0].title, /observed/);
+  assert.equal((await invoke("check_action", { domain: "target.com", action: "shopping" })).studyCoverage, "context");
+  assert.equal((await invoke("check_action", { domain: "youtube.com", action: "video" })).studyCoverage, "partial");
+  assert.deepEqual((await invoke("check_action", { domain: "clevelandclinic.org", action: "consent" })).studies, []);
+});
+
+test("a missing consent arm is not a zero, and a saved refusal is not an accept/reject pair", async () => {
+  assert.equal(choiceResult(5, 0, 0).rejectMinusAccept, 0);
+  assert.equal(choiceResult(5, null, 0).rejectMinusAccept, null);
+  assert.throws(() => choiceResult(1, -1, null));
+  for (const [domain, difference] of [["bbc.com", -32], ["theguardian.com", -40], ["cnn.com", null],
+    ["youtube.com", -2], ["nytimes.com", null], ["amazon.com", null], ["mozilla.org", null], ["nasa.gov", null]] as const) {
+    const result = await invoke("compare", { domain, condition: "consent" });
+    const action = await invoke("check_action", { domain, action: "consent" });
+    assert.equal(result.supported, difference !== null);
+    assert.equal(result.supported, action.comparison.supported);
+    assert.deepEqual(result.studies, action.studies);
+    if (difference === null) assert.ok(!result.counts && result.reason);
+    else {
+      assert.equal(result.counts.rejectMinusAccept, difference);
+      assert.equal(result.counts.savedStateVerified, false);
+    }
+  }
+  const signal = await invoke("compare", { domain: "mozilla.org", condition: "gpc" });
+  assert.equal(signal.studies[0].id, "signals-mozilla");
+  assert.ok(signal.variant.gpc.evidence.length);
+  for (const [domain, status] of [["khanacademy.org", "partial"], ["apnews.com", "untested"]]) {
+    const archived = await invoke("compare", { domain, condition: "consent" });
+    assert.equal(archived.supported, false);
+    assert.equal(archived.studies[0].coverage, status);
+    assert.equal(archived.studies[0].kind, "lab");
+  }
+  assert.deepEqual((await invoke("compare", { domain: "webmd.com", condition: "consent" })).studies, []);
+  assert.equal(studies.find(s => s.id === "choices-youtube.com")?.choices?.afterRejectAndReload, 0);
+});
+
+test("archive counts reproduce original request rows and never extend the baseline denominator", async () => {
+  const index = agentIndex();
+  const summary = index.coverage.activities.archive;
+  assert.equal(summary.attempted, summary.recorded + summary.partial + summary.withheld);
+  assert.equal(index.archivedVisits.length, summary.attempted);
+  assert.equal(new Set(summary.domains).size, summary.additionalSites);
+  assert.ok(summary.additionalSites > 60 && summary.withheld > 0 && summary.partial > 0);
+  assert.equal(index.coverage.baselines, publications.length);
+  for (const visit of index.archivedVisits) {
+    const { domain, id, sha256, measured, rows, status, thirdPartyRequests, thirdParty2xx, destinations } = visit;
+    const bytes = readFileSync("public/reports/" + id + ".json");
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256);
+    const source = JSON.parse(bytes.toString());
+    assert.equal(measured, source.baseline.conditions.scannedAt);
+    for (const row of rows) resolveRow(source, row);
+    const doc = await invoke("fetch", { id });
+    assert.deepEqual(doc.metadata, visit);
+    const entry = await invoke("lookup", { domain });
+    if (!entry.baseline) assert.deepEqual(entry.historicalVisit, visit);
+    if (status === "failed" || status === "different-scope") {
+      assert.deepEqual([thirdPartyRequests, thirdParty2xx, destinations], [null, null, []]);
+      assert.ok(!summary.domains.includes(domain));
+      continue;
+    }
+    assert.equal(summary.domains.includes(domain), !entry.baseline);
+    const attempts: NetworkRequestRecord[] = source.baseline.requests.filter((r: NetworkRequestRecord) => r.thirdParty);
+    const responses = attempts.filter(r => r.status && Math.floor(r.status / 100) === 2 && !r.blockedByShields && r.method !== "OPTIONS");
+    const expected = (n: number) => n === 0 && status === "partial" ? null : n;
+    assert.deepEqual([thirdPartyRequests, thirdParty2xx], [expected(attempts.length), expected(responses.length)]);
+    for (const d of destinations) {
+      const request = resolveRow(source, d.pointer) as NetworkRequestRecord;
+      assert.ok(responses.includes(request));
+      assert.equal(d.label, request.tracker?.entity + " · " + request.tracker?.domain);
+    }
+  }
+});
 
 test("every finding points into the cited report and the signal comes from the selected visit", async () => {
   for (const p of publications) {

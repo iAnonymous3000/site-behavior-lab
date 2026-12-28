@@ -128,6 +128,9 @@ Usage:
   sbl journey <https-url> [other same-origin URLs] --output <new-file.json>
   sbl journey --plan <plan.json> [--allow-choices] --output <new-file.json>
                                     Local visits from your network. Review the plan before allowing a settings change.
+  sbl actions --plan <plan.json> --allow-actions [--allow-choices] [--allow-loopback] --output <new-file.json>
+                                    Authorized activity tests. Test both choices in separate fresh profiles.
+                                    Loopback is only for a controlled fixture. Keep the plan to read the recording.
   sbl findings <file.json> [--plan <plan.json>] [--expected-sha256 <hex>] [--format json|markdown]
                                     Offline. Recompute results and evidence pointers from the saved observations.
   sbl check <file.json> --disclosure cited --study <number> [--passage <id> --test <type>]
@@ -177,7 +180,7 @@ Exit codes:
   1  Invocation or runtime error, including a historical file passed to verify
   2  Policy violation, observed regression alert, or failed report or reference verification
   3  Unevaluable check or baseline comparison (insufficient evidence)
-     For record and journey, the file was saved with gaps.
+     For record, journey and actions, the file was saved with gaps.
 `;
 
 /** A following flag must not silently become the value of an earlier one. */
@@ -237,6 +240,8 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   if (command === "scan") return withVisitSignals(err, signal => handleScanCommand(rest, deps, out, err, signal));
   if (command === "journey") return withVisitSignals(err, async signal =>
     (await import("./journey")).journeyCommand(rest, out, err, signal));
+  if (command === "actions") return withVisitSignals(err, async signal =>
+    (await import("./actions")).actionsCommand(rest, out, err, signal));
   if (command === "findings") return (await import("./journey")).findingsCommand(rest, out, err);
   if (command === "check") return (await import("./private-mcp")).checkCommand(rest, out, err);
   if (command === "evidence-mcp") return (await import("./private-mcp")).privateMcpCommand(rest, err);

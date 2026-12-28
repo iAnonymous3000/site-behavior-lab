@@ -137,6 +137,13 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
       console.log(count ? `PASS current investigation ${label} examples: ${count}` : `SKIP no current ${label} example`);
     }
     await page.setViewportSize({ width: 1280, height: 920 });
+    await search.fill("youtube.com");
+    await search.press("Enter");
+    const banner = page.getByRole("link", { name: "Cookie banner before and after a choice" });
+    await banner.waitFor();
+    assert.match(await banner.getAttribute("href"), /\/investigate\/actions\/#choices-youtube\.com$/);
+    await page.getByText(/Operator statement/).first().waitFor();
+    await checkWidth();
     await search.fill("Mozilla.org");
     await button("Find evidence").click();
     await page.getByText("Verify the original file", {exact:true}).click();
@@ -339,6 +346,37 @@ async function studyDownload(url, maxBytes) {
     assert.equal(response.status,200);
     return Buffer.from(bytes);
   });
+}
+
+export async function checkActivityStudies(browser, baseUrl, checkAccessibility) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const external = [];
+    await context.route("**/*", route => {
+      if (new URL(route.request().url()).origin === new URL(baseUrl).origin) return route.continue();
+      external.push(route.request().resourceType());
+      return route.abort();
+    });
+    const response = await page.goto(baseUrl + "/investigate/actions/", { waitUntil: "networkidle" });
+    assert.equal(response.status(), 200);
+    const table = page.getByRole("table", { name: "Publisher tracker counts by homepage and choice" });
+    await table.waitFor();
+    const bbc = table.getByRole("row").filter({ hasText: "bbc.com" });
+    assert.deepEqual(await bbc.getByRole("cell").allTextContents(), ["1", "8", "40"]);
+    assert.equal(await table.getByText("cnn.com").count(), 0);
+    await checkAccessibility(page, "activity library");
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await bbc.getByRole("link").click();
+    await page.locator('[id="choices-bbc.com"]').waitFor();
+    assert.equal(new URL(page.url()).hash, "#choices-bbc.com");
+    assert.ok(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth + 1),
+      "Activity studies must reflow at 320px");
+    await checkAccessibility(page, "mobile activity library");
+    assert.deepEqual(external, []);
+  } finally { await context.close(); }
 }
 
 export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {

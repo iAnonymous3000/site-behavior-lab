@@ -273,7 +273,11 @@
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/48"
+          "pointer": "/leadArm/network/48",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -1077,163 +1081,323 @@
       "destinations": [
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/105"
+          "pointer": "/leadArm/network/105",
+          "method": "HEAD",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Sourcepoint domain · privacy-mgmt.com",
-          "pointer": "/leadArm/network/107"
+          "pointer": "/leadArm/network/107",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Comscore domain · scorecardresearch.com",
-          "pointer": "/leadArm/network/124"
+          "pointer": "/leadArm/network/124",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Amazon Ads domain · amazon-adsystem.com",
-          "pointer": "/leadArm/network/127"
+          "pointer": "/leadArm/network/127",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/128"
+          "pointer": "/leadArm/network/128",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/129"
+          "pointer": "/leadArm/network/129",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Permutive domain · permutive.app",
-          "pointer": "/leadArm/network/130"
+          "pointer": "/leadArm/network/130",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Integral Ad Science (IAS) domain · adsafeprotected.com",
-          "pointer": "/leadArm/network/131"
+          "pointer": "/leadArm/network/131",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "ID5 domain · id5-sync.com",
-          "pointer": "/leadArm/network/141"
+          "pointer": "/leadArm/network/141",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "PubMatic domain · ads.pubmatic.com",
-          "pointer": "/leadArm/network/167"
+          "pointer": "/leadArm/network/167",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Yahoo Advertising domain · analytics.yahoo.com",
-          "pointer": "/leadArm/network/168"
+          "pointer": "/leadArm/network/168",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "RTB House domain · creativecdn.com",
-          "pointer": "/leadArm/network/171"
+          "pointer": "/leadArm/network/171",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Criteo domain · criteo.net",
-          "pointer": "/leadArm/network/172"
+          "pointer": "/leadArm/network/172",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Lotame domain · crwdcntrl.net",
-          "pointer": "/leadArm/network/173"
+          "pointer": "/leadArm/network/173",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Microsoft Advertising domain · adnxs.com",
-          "pointer": "/leadArm/network/183"
+          "pointer": "/leadArm/network/183",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "GumGum domain · gumgum.com",
-          "pointer": "/leadArm/network/204"
+          "pointer": "/leadArm/network/204",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Index Exchange domain · casalemedia.com",
-          "pointer": "/leadArm/network/205"
+          "pointer": "/leadArm/network/205",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Ogury domain · presage.io",
-          "pointer": "/leadArm/network/206"
+          "pointer": "/leadArm/network/206",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "OpenX domain · openx.net",
-          "pointer": "/leadArm/network/207"
+          "pointer": "/leadArm/network/207",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Seedtag domain · seedtag.com",
-          "pointer": "/leadArm/network/210"
+          "pointer": "/leadArm/network/210",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "LiveRamp domain · rlcdn.com",
-          "pointer": "/leadArm/network/231"
+          "pointer": "/leadArm/network/231",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · everesttech.net",
-          "pointer": "/leadArm/network/250"
+          "pointer": "/leadArm/network/250",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Equativ (Smart AdServer) domain · smartadserver.com",
-          "pointer": "/leadArm/network/256"
+          "pointer": "/leadArm/network/256",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Magnite domain · rubiconproject.com",
-          "pointer": "/leadArm/network/257"
+          "pointer": "/leadArm/network/257",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Teads domain · a.teads.tv",
-          "pointer": "/leadArm/network/267"
+          "pointer": "/leadArm/network/267",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Kargo domain · kargo.com",
-          "pointer": "/leadArm/network/269"
+          "pointer": "/leadArm/network/269",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "TripleLift domain · 3lift.com",
-          "pointer": "/leadArm/network/271"
+          "pointer": "/leadArm/network/271",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "The Trade Desk domain · adsrvr.org",
-          "pointer": "/leadArm/network/273"
+          "pointer": "/leadArm/network/273",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Criteo domain · criteo.com",
-          "pointer": "/leadArm/network/309"
+          "pointer": "/leadArm/network/309",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googlesyndication.com",
-          "pointer": "/leadArm/network/311"
+          "pointer": "/leadArm/network/311",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "PubMatic domain · pubmatic.com",
-          "pointer": "/leadArm/network/313"
+          "pointer": "/leadArm/network/313",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "RTB House domain · rtbhouse.com",
-          "pointer": "/leadArm/network/322"
+          "pointer": "/leadArm/network/322",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "LinkedIn domain · px.ads.linkedin.com",
-          "pointer": "/leadArm/network/328"
+          "pointer": "/leadArm/network/328",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "DoubleVerify domain · doubleverify.com",
-          "pointer": "/leadArm/network/354"
+          "pointer": "/leadArm/network/354",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google ad traffic quality domain · adtrafficquality.google",
-          "pointer": "/leadArm/network/355"
+          "pointer": "/leadArm/network/355",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · 2mdn.net",
-          "pointer": "/leadArm/network/357"
+          "pointer": "/leadArm/network/357",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Criteo domain · gum.criteo.com",
-          "pointer": "/leadArm/network/398"
+          "pointer": "/leadArm/network/398",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Index Exchange domain · indexww.com",
-          "pointer": "/leadArm/network/541"
+          "pointer": "/leadArm/network/541",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "scroll"
         },
         {
           "label": "LiveIntent domain · liadm.com",
-          "pointer": "/leadArm/network/555"
+          "pointer": "/leadArm/network/555",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "scroll"
         },
         {
           "label": "Cloudflare Web Analytics domain · cloudflareinsights.com",
-          "pointer": "/leadArm/network/559"
+          "pointer": "/leadArm/network/559",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "scroll"
         }
       ],
       "observations": {
@@ -1549,79 +1713,155 @@
       "destinations": [
         {
           "label": "Piano / AT Internet domain · tinypass.com",
-          "pointer": "/leadArm/network/2"
+          "pointer": "/leadArm/network/2",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Sourcepoint domain · privacy-mgmt.com",
-          "pointer": "/leadArm/network/105"
+          "pointer": "/leadArm/network/105",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Optimizely domain · optimizely.com",
-          "pointer": "/leadArm/network/121"
+          "pointer": "/leadArm/network/121",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "mParticle domain · mparticle.com",
-          "pointer": "/leadArm/network/122"
+          "pointer": "/leadArm/network/122",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googlesyndication.com",
-          "pointer": "/leadArm/network/124"
+          "pointer": "/leadArm/network/124",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Piano / AT Internet domain · piano.io",
-          "pointer": "/leadArm/network/126"
+          "pointer": "/leadArm/network/126",
+          "method": "POST",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Chartbeat domain · chartbeat.com",
-          "pointer": "/leadArm/network/127"
+          "pointer": "/leadArm/network/127",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/129"
+          "pointer": "/leadArm/network/129",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Cloudflare CDN domain · cdnjs.cloudflare.com",
-          "pointer": "/leadArm/network/140"
+          "pointer": "/leadArm/network/140",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Amazon Ads domain · amazon-adsystem.com",
-          "pointer": "/leadArm/network/161"
+          "pointer": "/leadArm/network/161",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/163"
+          "pointer": "/leadArm/network/163",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Permutive domain · permutive.app",
-          "pointer": "/leadArm/network/165"
+          "pointer": "/leadArm/network/165",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "DoubleVerify domain · doubleverify.com",
-          "pointer": "/leadArm/network/166"
+          "pointer": "/leadArm/network/166",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Nielsen domain · imrworldwide.com",
-          "pointer": "/leadArm/network/174"
+          "pointer": "/leadArm/network/174",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Comscore domain · scorecardresearch.com",
-          "pointer": "/leadArm/network/175"
+          "pointer": "/leadArm/network/175",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/178"
+          "pointer": "/leadArm/network/178",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/179"
+          "pointer": "/leadArm/network/179",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Microsoft Advertising domain · adnxs.com",
-          "pointer": "/leadArm/network/197"
+          "pointer": "/leadArm/network/197",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "ID5 domain · id5-sync.com",
-          "pointer": "/leadArm/network/198"
+          "pointer": "/leadArm/network/198",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -1966,19 +2206,35 @@
       "destinations": [
         {
           "label": "Adobe Experience Cloud domain · adobedtm.com",
-          "pointer": "/leadArm/network/25"
+          "pointer": "/leadArm/network/25",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Optimizely domain · optimizely.com",
-          "pointer": "/leadArm/network/26"
+          "pointer": "/leadArm/network/26",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Cloudflare Web Analytics domain · cloudflareinsights.com",
-          "pointer": "/leadArm/network/28"
+          "pointer": "/leadArm/network/28",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · demdex.net",
-          "pointer": "/leadArm/network/55"
+          "pointer": "/leadArm/network/55",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -2301,15 +2557,27 @@
       "destinations": [
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/45"
+          "pointer": "/leadArm/network/45",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/46"
+          "pointer": "/leadArm/network/46",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/48"
+          "pointer": "/leadArm/network/48",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -2602,35 +2870,67 @@
       "destinations": [
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/13"
+          "pointer": "/leadArm/network/13",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Parse.ly domain · parsely.com",
-          "pointer": "/leadArm/network/50"
+          "pointer": "/leadArm/network/50",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/60"
+          "pointer": "/leadArm/network/60",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "YouTube domain · youtube.com",
-          "pointer": "/leadArm/network/63"
+          "pointer": "/leadArm/network/63",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/85"
+          "pointer": "/leadArm/network/85",
+          "method": "GET",
+          "resource": "font",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/92"
+          "pointer": "/leadArm/network/92",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/100"
+          "pointer": "/leadArm/network/100",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/104"
+          "pointer": "/leadArm/network/104",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -2949,19 +3249,35 @@
       "destinations": [
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/12"
+          "pointer": "/leadArm/network/12",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/16"
+          "pointer": "/leadArm/network/16",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "YouTube domain · youtube.com",
-          "pointer": "/leadArm/network/36"
+          "pointer": "/leadArm/network/36",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/45"
+          "pointer": "/leadArm/network/45",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -3264,107 +3580,211 @@
       "destinations": [
         {
           "label": "New Relic domain · newrelic.com",
-          "pointer": "/leadArm/network/44"
+          "pointer": "/leadArm/network/44",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "YouTube domain · youtube.com",
-          "pointer": "/leadArm/network/51"
+          "pointer": "/leadArm/network/51",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Tealium domain · tiqcdn.com",
-          "pointer": "/leadArm/network/52"
+          "pointer": "/leadArm/network/52",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "New Relic domain · bam.nr-data.net",
-          "pointer": "/leadArm/network/76"
+          "pointer": "/leadArm/network/76",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/83"
+          "pointer": "/leadArm/network/83",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/85"
+          "pointer": "/leadArm/network/85",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Microsoft Advertising domain · adnxs.com",
-          "pointer": "/leadArm/network/107"
+          "pointer": "/leadArm/network/107",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "New Relic domain · nr-data.net",
-          "pointer": "/leadArm/network/109"
+          "pointer": "/leadArm/network/109",
+          "method": "POST",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Tealium domain · tealiumiq.com",
-          "pointer": "/leadArm/network/111"
+          "pointer": "/leadArm/network/111",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "The Trade Desk domain · adsrvr.org",
-          "pointer": "/leadArm/network/113"
+          "pointer": "/leadArm/network/113",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Meta Pixel / Facebook domain · connect.facebook.net",
-          "pointer": "/leadArm/network/115"
+          "pointer": "/leadArm/network/115",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Nextdoor services domain · nextdoor.com",
-          "pointer": "/leadArm/network/120"
+          "pointer": "/leadArm/network/120",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/121"
+          "pointer": "/leadArm/network/121",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Index Exchange domain · casalemedia.com",
-          "pointer": "/leadArm/network/122"
+          "pointer": "/leadArm/network/122",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "LinkedIn domain · snap.licdn.com",
-          "pointer": "/leadArm/network/123"
+          "pointer": "/leadArm/network/123",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Microsoft Advertising domain · bat.bing.com",
-          "pointer": "/leadArm/network/126"
+          "pointer": "/leadArm/network/126",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · demdex.net",
-          "pointer": "/leadArm/network/133"
+          "pointer": "/leadArm/network/133",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "PubMatic domain · pubmatic.com",
-          "pointer": "/leadArm/network/138"
+          "pointer": "/leadArm/network/138",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Yahoo Advertising domain · sp.analytics.yahoo.com",
-          "pointer": "/leadArm/network/153"
+          "pointer": "/leadArm/network/153",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/158"
+          "pointer": "/leadArm/network/158",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/160"
+          "pointer": "/leadArm/network/160",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Nextdoor domain · flask.nextdoor.com",
-          "pointer": "/leadArm/network/162"
+          "pointer": "/leadArm/network/162",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · adservice.google.com",
-          "pointer": "/leadArm/network/175"
+          "pointer": "/leadArm/network/175",
+          "method": "GET",
+          "resource": "image",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · adobedc.net",
-          "pointer": "/leadArm/network/199"
+          "pointer": "/leadArm/network/199",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · fonts.googleapis.com",
-          "pointer": "/leadArm/network/221"
+          "pointer": "/leadArm/network/221",
+          "method": "GET",
+          "resource": "stylesheet",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/229"
+          "pointer": "/leadArm/network/229",
+          "method": "GET",
+          "resource": "font",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -3719,79 +4139,155 @@
       "destinations": [
         {
           "label": "DoubleVerify domain · doubleverify.com",
-          "pointer": "/leadArm/network/2"
+          "pointer": "/leadArm/network/2",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/3"
+          "pointer": "/leadArm/network/3",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "HUMAN Security (PerimeterX) domain · px-cloud.net",
-          "pointer": "/leadArm/network/25"
+          "pointer": "/leadArm/network/25",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · adobedtm.com",
-          "pointer": "/leadArm/network/113"
+          "pointer": "/leadArm/network/113",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googlesyndication.com",
-          "pointer": "/leadArm/network/179"
+          "pointer": "/leadArm/network/179",
+          "method": "GET",
+          "resource": "document",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · demdex.net",
-          "pointer": "/leadArm/network/195"
+          "pointer": "/leadArm/network/195",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "HUMAN Security (PerimeterX) domain · px-cdn.net",
-          "pointer": "/leadArm/network/206"
+          "pointer": "/leadArm/network/206",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Attentive domain · attn.tv",
-          "pointer": "/leadArm/network/207"
+          "pointer": "/leadArm/network/207",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/230"
+          "pointer": "/leadArm/network/230",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/232"
+          "pointer": "/leadArm/network/232",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/242"
+          "pointer": "/leadArm/network/242",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · fonts.googleapis.com",
-          "pointer": "/leadArm/network/261"
+          "pointer": "/leadArm/network/261",
+          "method": "GET",
+          "resource": "stylesheet",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/264"
+          "pointer": "/leadArm/network/264",
+          "method": "GET",
+          "resource": "font",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Attentive domain · attentivemobile.com",
-          "pointer": "/leadArm/network/269"
+          "pointer": "/leadArm/network/269",
+          "method": "POST",
+          "resource": "ping",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Adobe Experience Cloud domain · adobedc.net",
-          "pointer": "/leadArm/network/271"
+          "pointer": "/leadArm/network/271",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "FullStory domain · edge.fullstory.com",
-          "pointer": "/leadArm/network/311"
+          "pointer": "/leadArm/network/311",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "other"
         },
         {
           "label": "HUMAN Security (PerimeterX) domain · px-client.net",
-          "pointer": "/leadArm/network/313"
+          "pointer": "/leadArm/network/313",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "other"
         },
         {
           "label": "Google ad traffic quality domain · adtrafficquality.google",
-          "pointer": "/leadArm/network/330"
+          "pointer": "/leadArm/network/330",
+          "method": "GET",
+          "resource": "xhr",
+          "status": 200,
+          "phase": "other"
         },
         {
           "label": "FullStory domain · fullstory.com",
-          "pointer": "/leadArm/network/332"
+          "pointer": "/leadArm/network/332",
+          "method": "POST",
+          "resource": "xhr",
+          "status": 202,
+          "phase": "other"
         }
       ],
       "observations": {
@@ -4128,35 +4624,67 @@
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/12"
+          "pointer": "/leadArm/network/12",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "TrustArc domain · trustarc.com",
-          "pointer": "/leadArm/network/13"
+          "pointer": "/leadArm/network/13",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Transcend domain · transcend-cdn.com",
-          "pointer": "/leadArm/network/99"
+          "pointer": "/leadArm/network/99",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Meta Pixel / Facebook domain · connect.facebook.net",
-          "pointer": "/leadArm/network/167"
+          "pointer": "/leadArm/network/167",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Stripe Fraud / Radar domain · js.stripe.com",
-          "pointer": "/leadArm/network/170"
+          "pointer": "/leadArm/network/170",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "mParticle domain · mparticle.com",
-          "pointer": "/leadArm/network/181"
+          "pointer": "/leadArm/network/181",
+          "method": "GET",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/182"
+          "pointer": "/leadArm/network/182",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Fonts / Static domain · gstatic.com",
-          "pointer": "/leadArm/network/184"
+          "pointer": "/leadArm/network/184",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -4525,15 +5053,27 @@
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/36"
+          "pointer": "/leadArm/network/36",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Sentry domain · sentry.io",
-          "pointer": "/leadArm/network/122"
+          "pointer": "/leadArm/network/122",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/139"
+          "pointer": "/leadArm/network/139",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -5090,7 +5630,11 @@
       "destinations": [
         {
           "label": "Google Fonts / Static domain · ajax.googleapis.com",
-          "pointer": "/leadArm/network/7"
+          "pointer": "/leadArm/network/7",
+          "method": "GET",
+          "resource": "stylesheet",
+          "status": 200,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -5620,19 +6164,35 @@
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/2"
+          "pointer": "/leadArm/network/2",
+          "method": "GET",
+          "resource": "script",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/35"
+          "pointer": "/leadArm/network/35",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 200,
+          "phase": "initial load"
         },
         {
           "label": "Google Analytics domain · analytics.google.com",
-          "pointer": "/leadArm/network/37"
+          "pointer": "/leadArm/network/37",
+          "method": "POST",
+          "resource": "fetch",
+          "status": 204,
+          "phase": "initial load"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/38"
+          "pointer": "/leadArm/network/38",
+          "method": "POST",
+          "resource": "ping",
+          "status": 204,
+          "phase": "initial load"
         }
       ],
       "observations": {
@@ -7568,6 +8128,1889 @@
       "path": "/sites/youtube.com",
       "count": 14,
       "date": "2026-11-23T02:43:28.252Z"
+    }
+  ],
+  "archivedVisits": [
+    {
+      "domain": "abcya.com",
+      "id": "20261123-f9b7c74132e92f56179ecf62b41eca1c",
+      "measured": "2026-11-23T02:35:47.113Z",
+      "sha256": "f78f36fbc828b8752928f66468a89fcffaea7ad6aef7539c51275213e4320266",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 33,
+      "thirdParty2xx": 16,
+      "example": 30,
+      "destinations": []
+    },
+    {
+      "domain": "amazon.com",
+      "id": "20261123-27bc3b0fa69e701fe9718a6674b63e1c",
+      "measured": "2026-11-23T02:38:27.068Z",
+      "sha256": "326934b77b01f620996a040b21a7efc086d087d56ab189e376b415fdd1700818",
+      "status": "failed",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "amnesty.org",
+      "id": "20261123-d2c1681c51dcba80bb9f160f1730faf7",
+      "measured": "2026-11-23T02:08:32.553Z",
+      "sha256": "2c7f2e3247bda680f6f59855222c0302af05bce7acf372ba465973049ee0c5f8",
+      "status": "different-scope",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "apnews.com",
+      "id": "20260824-22bbc327acb31f4b178da3dff92abefb",
+      "measured": "2026-08-24T06:11:49.124Z",
+      "sha256": "469901301af468b04fc079f52e7e9361d6c458dc0e027a2edbcb9e5d8368b263",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 938,
+      "thirdParty2xx": 309,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "Quantcast · quantserve.com",
+          "pointer": "/baseline/requests/116"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/149"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/261"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/267"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/305"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/355"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/396"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/400"
+        },
+        {
+          "label": "Equativ · smartadserver.com",
+          "pointer": "/baseline/requests/532"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/574"
+        }
+      ]
+    },
+    {
+      "domain": "archive.org",
+      "id": "20261123-8469c063b89d3b4d409ea49ec67e1a64",
+      "measured": "2026-11-23T02:07:33.328Z",
+      "sha256": "af7f4b56495951e8a9a1f3faa328e76ecea9a15cd0fa773abd81fbb5f75f5b52",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "arxiv.org",
+      "id": "20261123-94d8a5725e84c32914bf7b54119e0cbb",
+      "measured": "2026-11-23T02:10:05.847Z",
+      "sha256": "8b1d5292ec4ff4af851b7f48dbdf490e8f71297d0a2f08d58de7f626a3ffcf30",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "bankofamerica.com",
+      "id": "20261019-6949eca2ec869787502e6ee448b35a5c",
+      "measured": "2026-10-19T10:58:42.600Z",
+      "sha256": "7652355e3ce0b3a4e713d0a205f8a7521262118949dfb9cf4686dd4a1cb693a7",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 112,
+      "thirdParty2xx": 105,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "Tealium · tiqcdn.com",
+          "pointer": "/baseline/requests/25"
+        }
+      ]
+    },
+    {
+      "domain": "bbc.com",
+      "id": "20261123-1f565961049a2142c63619c4adf09f05",
+      "measured": "2026-11-23T02:36:48.659Z",
+      "sha256": "6ede2e2ab1d61995463d2e93ef2f7c4114536276657816b76e80bb058a2d3405",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 135,
+      "thirdParty2xx": 128,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "bestbuy.com",
+      "id": "20260928-6cd72c2be8fbbe849e979d936d8de28a",
+      "measured": "2026-09-28T12:02:52.965Z",
+      "sha256": "dc8b09e77b1f8b4ef112e5a7586141bcd64da6599ff31e4b9002e3249022840a",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 101,
+      "thirdParty2xx": 55,
+      "example": 7,
+      "destinations": [
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/149"
+        }
+      ]
+    },
+    {
+      "domain": "bing.com",
+      "id": "20261123-5426ce489e6ef79924bff2de9c110dc7",
+      "measured": "2026-11-23T02:43:45.924Z",
+      "sha256": "408d14fc7fe2572fc772a583f3d122fce901ab14f8e42f4f487eb72beec33b04",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 114,
+      "thirdParty2xx": 95,
+      "example": 123,
+      "destinations": []
+    },
+    {
+      "domain": "bumble.com",
+      "id": "20261123-5dfe4862e74728900f6847b2581eb026",
+      "measured": "2026-11-23T02:32:55.332Z",
+      "sha256": "78047ea311933c305e60894560e304a9756afa61adeb5ec6681b57eca9904892",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 44,
+      "thirdParty2xx": 5,
+      "example": 47,
+      "destinations": [
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/109"
+        }
+      ]
+    },
+    {
+      "domain": "canada.ca",
+      "id": "20261123-eb742ca90e4e4f123a8e7df56bbdf446",
+      "measured": "2026-11-23T02:11:39.848Z",
+      "sha256": "2e58867634027fc2fc57eec6170173c0a9d467eb033ee861cce730059ed14272",
+      "status": "different-scope",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "capitalone.com",
+      "id": "20261123-7513c47c962c778c156796748369a4b6",
+      "measured": "2026-11-23T02:27:59.649Z",
+      "sha256": "72904111466850cce8e315e146b0209db6c37f741ce89e84ce00e48df3052d39",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 220,
+      "thirdParty2xx": 13,
+      "example": 24,
+      "destinations": [
+        {
+          "label": "Optimizely · optimizely.com",
+          "pointer": "/baseline/requests/24"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/64"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/205"
+        }
+      ]
+    },
+    {
+      "domain": "cdc.gov",
+      "id": "20261123-6be8f64a8dcb5d4802e0d6d19c7c249d",
+      "measured": "2026-11-23T02:46:25.638Z",
+      "sha256": "d5bdb3b697065bbff341273efedf194296a915ae31b629e86f10f6d6189f8afe",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 4,
+      "thirdParty2xx": 1,
+      "example": 47,
+      "destinations": []
+    },
+    {
+      "domain": "chase.com",
+      "id": "20261123-3fa0c834285d65bbae4e91ff6ca21ead",
+      "measured": "2026-11-23T02:25:57.775Z",
+      "sha256": "221ba666f0b9638b28bad66c92a4b9225bf93471b4cdce864435584a500bae8c",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 9,
+      "thirdParty2xx": 5,
+      "example": 28,
+      "destinations": []
+    },
+    {
+      "domain": "citi.com",
+      "id": "20261123-10b10d24c29382ae9aa2b89b830d55a2",
+      "measured": "2026-11-23T02:29:07.132Z",
+      "sha256": "17e29b61a240992270d2dbd1552de2d52045968730ee755397cd0147c2a65aa3",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 77,
+      "thirdParty2xx": 29,
+      "example": 22,
+      "destinations": [
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/23"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/45"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/104"
+        }
+      ]
+    },
+    {
+      "domain": "clevelandclinic.org",
+      "id": "20261123-3c15148f5034ee8a9ee661a0f312cb08",
+      "measured": "2026-11-23T02:32:06.372Z",
+      "sha256": "e5e5f766eed205f71d9dbb314885688a7b6c89ce151fb31eecb61284da6a9d50",
+      "status": "different-scope",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "coolmathgames.com",
+      "id": "20261123-458c5b679a37985778f972ab90de69ba",
+      "measured": "2026-11-23T02:35:16.251Z",
+      "sha256": "227befaee6c94e12f463e1bf174d5e9c4829458c652aead656970f664774b6b9",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 155,
+      "thirdParty2xx": 32,
+      "example": 51,
+      "destinations": [
+        {
+          "label": "VWO · visualwebsiteoptimizer.com",
+          "pointer": "/baseline/requests/51"
+        }
+      ]
+    },
+    {
+      "domain": "costco.com",
+      "id": "20261123-351b1cae7d1eee3f0b9a746859a02fb9",
+      "measured": "2026-11-23T02:42:24.385Z",
+      "sha256": "83fe421eadf4c727116f56f14a00052c5d0854ee37678e6f79c41cb85774606d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 58,
+      "thirdParty2xx": 28,
+      "example": 88,
+      "destinations": [
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/111"
+        }
+      ]
+    },
+    {
+      "domain": "craigslist.org",
+      "id": "20261123-6b3224f0b350d7217f367c7a25fd36eb",
+      "measured": "2026-11-23T02:15:07.346Z",
+      "sha256": "f91da7ccfb95fc5f233f64eab157efad4a9a91ad75970cc7a54cdc481a6b0fe7",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "creativecommons.org",
+      "id": "20261123-f547aac7c15b0544045817a0eb9e7d33",
+      "measured": "2026-11-23T02:08:07.297Z",
+      "sha256": "6464e834e8c12ffe3e84cbb9646a36f9089d22c775ccb6e02bdedc88bad5dcf8",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 10,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "creditkarma.com",
+      "id": "20261123-7acc77c2655e8f264a8443a6774d7183",
+      "measured": "2026-11-23T02:26:48.429Z",
+      "sha256": "f05c7c51ce64258febbbdf5b98b0b8568c8a94ebd7f789d74c9016a3aeb34960",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 149,
+      "thirdParty2xx": 47,
+      "example": 2,
+      "destinations": [
+        {
+          "label": "Tealium · tiqcdn.com",
+          "pointer": "/baseline/requests/184"
+        }
+      ]
+    },
+    {
+      "domain": "cvs.com",
+      "id": "20261123-3fe170fe4a59371f31b72a24612746ca",
+      "measured": "2026-11-23T02:30:27.817Z",
+      "sha256": "da1e1d1df5f9705249018b4013b6599e204c96e5e49af7d8708a56aa8851e264",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 130,
+      "thirdParty2xx": 49,
+      "example": 13,
+      "destinations": [
+        {
+          "label": "Tealium · tiqcdn.com",
+          "pointer": "/baseline/requests/14"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/119"
+        }
+      ]
+    },
+    {
+      "domain": "debian.org",
+      "id": "20261123-9901b2f2eddca1a11854e99f5e5b3806",
+      "measured": "2026-11-23T02:06:35.749Z",
+      "sha256": "5e4401fdffa0ea7d77199b088f15bbdf724453b8e514577a648d5b448012704a",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "discover.com",
+      "id": "20261123-7185e8012e0290f1e5df9317eb94cb25",
+      "measured": "2026-11-23T02:28:41.923Z",
+      "sha256": "80185f8544827eb0fae967376cbe490684491a9ea049abde95d106430f8e4721",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 54,
+      "thirdParty2xx": 4,
+      "example": 18,
+      "destinations": [
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/18"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/93"
+        }
+      ]
+    },
+    {
+      "domain": "duckduckgo.com",
+      "id": "20261123-5f48a916cd163024b0925c42c930f93b",
+      "measured": "2026-11-23T02:43:54.409Z",
+      "sha256": "0695ce18c287c759f6d3f66d6a2b1de1ea7ef99728c4b00becac377f71eccab2",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "duolingo.com",
+      "id": "20261123-691b70dbe10f71a3d8dd60092b85042d",
+      "measured": "2026-11-23T02:34:18.368Z",
+      "sha256": "5223cfbee84ae9b37471fd668ba20c854231a2cdd14432da7f62ab70f5528c40",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 136,
+      "thirdParty2xx": 113,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "ebay.com",
+      "id": "20260721-0939ef51d787a9a482f84c99ad3e0967",
+      "measured": "2026-07-21T04:34:48.119Z",
+      "sha256": "1056954d3d025348e12ef0dd44628bfa759aa0d2964421d37008f1f28323bf7b",
+      "status": "failed",
+      "gpc": true,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "eff.org",
+      "id": "20261123-42dcea12b0b633d16a5f492c41469416",
+      "measured": "2026-11-23T02:07:26.985Z",
+      "sha256": "327c39fc26b4a0dc4b69cdaca9a2a0a4018dce59e82f4e1e3665068450c09917",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "eharmony.com",
+      "id": "20261123-c60d3f5417dc39422b06a174530ffa34",
+      "measured": "2026-11-23T02:33:34.427Z",
+      "sha256": "9be6c3a94f75a312e19d44d510cdeefa80a53c8c48065ee38886eb7145a5e7a5",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 48,
+      "thirdParty2xx": 4,
+      "example": 50,
+      "destinations": []
+    },
+    {
+      "domain": "europa.eu",
+      "id": "20261123-b2c049b2ef4a21c653e7dcd73052aea3",
+      "measured": "2026-11-23T02:12:08.594Z",
+      "sha256": "ef59932e0e9795111d07356cbe3458b0f18dbae8ba29a638bb7c1a71af9a1794",
+      "status": "different-scope",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "everydayhealth.com",
+      "id": "20261123-7f48228ea156d0374deb4bc0f27c46d9",
+      "measured": "2026-11-23T02:31:41.221Z",
+      "sha256": "ebbc23c5d78e16e7a71c8bcaa40b26b8c614d18037a974dcb79ed1ea71f8a62a",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 246,
+      "thirdParty2xx": 59,
+      "example": 10,
+      "destinations": [
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/162"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/167"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/259"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/266"
+        },
+        {
+          "label": "TripleLift · 3lift.com",
+          "pointer": "/baseline/requests/277"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/289"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/308"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/318"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/320"
+        }
+      ]
+    },
+    {
+      "domain": "facebook.com",
+      "id": "20261123-5b6aad3fb7aba9ef2693ca4b6ab78683",
+      "measured": "2026-11-23T02:44:15.448Z",
+      "sha256": "98463585aafd1e1f9e25bf984d41e5e782ac571f12378b38e955491eb01cc1a9",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 22,
+      "thirdParty2xx": 22,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "foxnews.com",
+      "id": "20261123-0b20b38c50ca264aed77977e4553db5b",
+      "measured": "2026-11-23T02:36:19.477Z",
+      "sha256": "4add7a029fbd4dddc47cbc4a0874199d087afce896c358c639fb8b52de01fe35",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 181,
+      "thirdParty2xx": 59,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/5"
+        },
+        {
+          "label": "Nielsen · imrworldwide.com",
+          "pointer": "/baseline/requests/116"
+        },
+        {
+          "label": "Optimizely · optimizely.com",
+          "pointer": "/baseline/requests/119"
+        },
+        {
+          "label": "Braze · braze.com",
+          "pointer": "/baseline/requests/149"
+        },
+        {
+          "label": "Criteo · criteo.com",
+          "pointer": "/baseline/requests/171"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/225"
+        },
+        {
+          "label": "Taboola · taboola.com",
+          "pointer": "/baseline/requests/272"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/298"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/299"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/307"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/323"
+        }
+      ]
+    },
+    {
+      "domain": "fsf.org",
+      "id": "20261123-e283b8d545b54befb0c36e915722ec63",
+      "measured": "2026-11-23T02:07:53.477Z",
+      "sha256": "1f4c3154bd3618b38d5bb9c341f1f3cf41e7735cc264352109085cfb89f4e7ee",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "github.com",
+      "id": "20261123-71b13931d90c4ab36fa247bc06f76a0f",
+      "measured": "2026-11-23T02:13:06.490Z",
+      "sha256": "554cd6dd4be78b14acd272a9d21d7a6aa6ba5563ff60794183073369c32f0ed4",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 95,
+      "thirdParty2xx": 95,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "google.com",
+      "id": "20261123-efcdb5d59fc6ccdfcbdbd03cca55589f",
+      "measured": "2026-11-23T02:43:07.240Z",
+      "sha256": "173189947b6e08dcc3632981294c61e3a2807d173324d39dca9fc3ceb7609791",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 3,
+      "thirdParty2xx": 2,
+      "example": 4,
+      "destinations": []
+    },
+    {
+      "domain": "gov.uk",
+      "id": "20261123-c30f30b1cc42775c66997f87358938d7",
+      "measured": "2026-11-23T02:11:07.324Z",
+      "sha256": "ac5bc94343bf36b8195d227a6d86de0698c5d3a096339ac05768a59b73590f50",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "grindr.com",
+      "id": "20261123-81ef4b6ffed2c39714af91b88218b372",
+      "measured": "2026-11-23T02:33:49.570Z",
+      "sha256": "32e22ab001553f3312e8beacf665b64bd4578a515ac91efa70ac15a402c92961",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 63,
+      "thirdParty2xx": 53,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "gutenberg.org",
+      "id": "20261019-67c583e88ff2cc728ccb616fc6175d14",
+      "measured": "2026-10-19T14:50:47.588Z",
+      "sha256": "afe7b87cd028f6224a8dba9c78a3a93614be0570275e9d48e882c56247a22277",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "healthline.com",
+      "id": "20261123-fa0cb516668aed4a660a62d6be292275",
+      "measured": "2026-11-23T02:30:11.162Z",
+      "sha256": "9cba3b26de176ffa251910f3cc0fb3cbc33ffd7795fc100ea7cd6d34dde07771",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 228,
+      "thirdParty2xx": 75,
+      "example": 7,
+      "destinations": [
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/248"
+        },
+        {
+          "label": "Microsoft Clarity · clarity.ms",
+          "pointer": "/baseline/requests/268"
+        }
+      ]
+    },
+    {
+      "domain": "hinge.co",
+      "id": "20261123-e2f41ac727b3860c591b0e11c573d871",
+      "measured": "2026-11-23T02:33:11.945Z",
+      "sha256": "1874714957f404b187b670ac553d2321a7697c02580a818d8abe7e097c709030",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 63,
+      "thirdParty2xx": 19,
+      "example": 7,
+      "destinations": []
+    },
+    {
+      "domain": "homedepot.com",
+      "id": "20261123-45115a9f9e6c984a9d319d3b0413c05c",
+      "measured": "2026-11-23T02:41:24.751Z",
+      "sha256": "d989b74600b006133bca038cf5e19aa6fb71c7b916ba8afe96fa28de472f778a",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 213,
+      "thirdParty2xx": 128,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "HUMAN Security · px-cloud.net",
+          "pointer": "/baseline/requests/39"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/156"
+        },
+        {
+          "label": "Meta · facebook.com",
+          "pointer": "/baseline/requests/191"
+        }
+      ]
+    },
+    {
+      "domain": "ietf.org",
+      "id": "20261123-f47ecef503c535e8bf251f5d7c94e4a5",
+      "measured": "2026-11-23T02:10:18.319Z",
+      "sha256": "8ec17a2d006f4434794779c653ffe252b746204feec4e5a14f45db8fd71f52b8",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "irs.gov",
+      "id": "20261123-7fc14ddb199395d817889a1a650e16e8",
+      "measured": "2026-11-23T02:45:32.846Z",
+      "sha256": "cfac531395ab4cd0448d920314654de0a85f1a746ea7b87af70f531165318d0e",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 18,
+      "thirdParty2xx": 11,
+      "example": 24,
+      "destinations": []
+    },
+    {
+      "domain": "kernel.org",
+      "id": "20261123-586fb4ff29e9a3f96bfaee6c972e4489",
+      "measured": "2026-11-23T02:06:33.098Z",
+      "sha256": "3a2d9eccc61f287483ecb2a02f24ef6849953429334e5141baf24e3b491da49d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "khanacademy.org",
+      "id": "20261123-f146c4234ed0d314fb9104ed8486d80b",
+      "measured": "2026-11-23T02:34:49.817Z",
+      "sha256": "c2b044836b068ad83995be31ee892168eac5ebd26050ca91a8f571193ae69bf8",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 160,
+      "thirdParty2xx": 135,
+      "example": 9,
+      "destinations": []
+    },
+    {
+      "domain": "letsencrypt.org",
+      "id": "20261123-8d9ab2e888a8aebb0c2184075c4193f4",
+      "measured": "2026-11-23T02:08:27.211Z",
+      "sha256": "eaab9d0169ca6f637fdc48e81636bc34ee692ed649b18bf7007fa780afb3b72a",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 7,
+      "thirdParty2xx": 5,
+      "example": 17,
+      "destinations": []
+    },
+    {
+      "domain": "linkedin.com",
+      "id": "20261019-75705955e0e7ff3ca066f901d00ae7a5",
+      "measured": "2026-10-19T11:17:48.660Z",
+      "sha256": "7e55762e97fd9ee123c188d69594f6f080f367116581de455ac75fe148c853b5",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 36,
+      "thirdParty2xx": 34,
+      "example": 2,
+      "destinations": [
+        {
+          "label": "LinkedIn · licdn.com",
+          "pointer": "/baseline/requests/2"
+        }
+      ]
+    },
+    {
+      "domain": "lobste.rs",
+      "id": "20261123-3478b339b4d26a43abd981aa005f639d",
+      "measured": "2026-11-23T02:12:56.804Z",
+      "sha256": "f110c25a30652245f9e43d333cc09a756b6d9f1c6550ee93239386c9d548bff4",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "medicare.gov",
+      "id": "20261123-566ffa1e0e28c1399f653cb3f8f0b597",
+      "measured": "2026-11-23T02:47:03.966Z",
+      "sha256": "604067d15b6f298c1c04545192b31119925617a9a262eafb942b5d725449c6f5",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 181,
+      "thirdParty2xx": 115,
+      "example": 39,
+      "destinations": [
+        {
+          "label": "Tealium · tiqcdn.com",
+          "pointer": "/baseline/requests/43"
+        },
+        {
+          "label": "Tealium · tealiumiq.com",
+          "pointer": "/baseline/requests/100"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/111"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/121"
+        },
+        {
+          "label": "The Trade Desk · adsrvr.org",
+          "pointer": "/baseline/requests/156"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/167"
+        }
+      ]
+    },
+    {
+      "domain": "mit.edu",
+      "id": "20261123-b346284cb2cd2db648ebcbb2c2164901",
+      "measured": "2026-11-23T02:08:46.969Z",
+      "sha256": "e28b4ae6dd80cceb60542eb092972d8858771d4c9f2507d185b2a48454828f51",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 8,
+      "thirdParty2xx": 6,
+      "example": 5,
+      "destinations": []
+    },
+    {
+      "domain": "mozilla.org",
+      "id": "20261123-23b67a06b90ce2fd0af9c8e603a503e2",
+      "measured": "2026-11-23T02:07:19.904Z",
+      "sha256": "222a8174d45f2fd451aa9de97c430c9e2e6c1f15b339028b4d03a8ba24e6758b",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 1,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "my.gov.au",
+      "id": "20261123-fe3a441f7b87f72d9c06c086ef82d6fe",
+      "measured": "2026-11-23T02:12:41.131Z",
+      "sha256": "40e2bb64cf59ac359c67a63aa7d8f407f6a644ba996f0f44211cf492232cd356",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 2,
+      "thirdParty2xx": 2,
+      "example": 4,
+      "destinations": []
+    },
+    {
+      "domain": "nasa.gov",
+      "id": "20261123-819b82a7f550e777554d712bacc72036",
+      "measured": "2026-11-23T02:47:27.586Z",
+      "sha256": "126b7d66f1f1f3fe11b697f4170c9ba6eed6cebb210aed838b87c6c4a89a5382",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 35,
+      "thirdParty2xx": 18,
+      "example": 56,
+      "destinations": [
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/95"
+        }
+      ]
+    },
+    {
+      "domain": "neocities.org",
+      "id": "20261123-1e39d8ba3e48cbeb28d6be1e2e480228",
+      "measured": "2026-11-23T02:15:19.400Z",
+      "sha256": "2d5b5b3a8b21ba7615d884110d82e6b065c0f31a2983347b4654ea4a22742690",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 7,
+      "thirdParty2xx": 7,
+      "example": 17,
+      "destinations": []
+    },
+    {
+      "domain": "nick.com",
+      "id": "20261123-894f6085773ab669c52dc14828842ad0",
+      "measured": "2026-11-23T02:35:01.666Z",
+      "sha256": "024e94ff1cb0b37fc3353bcd78582d27e06257d8f90fe4781b7b61e3b40e1fda",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 41,
+      "thirdParty2xx": 10,
+      "example": 16,
+      "destinations": [
+        {
+          "label": "Tealium · tiqcdn.com",
+          "pointer": "/baseline/requests/66"
+        }
+      ]
+    },
+    {
+      "domain": "nih.gov",
+      "id": "20260807-62f693f3ac80bbdd962343a1943689c6",
+      "measured": "2026-08-07T04:15:11.155Z",
+      "sha256": "12ec150adc501156dfc813220ae1e6123f3ce3c4dfe814b5a388ec324c708d24",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 19,
+      "thirdParty2xx": 3,
+      "example": 76,
+      "destinations": [
+        {
+          "label": "Pinterest · pinterest.com",
+          "pointer": "/baseline/requests/76"
+        }
+      ]
+    },
+    {
+      "domain": "nike.com",
+      "id": "20261123-c53a49e51e9d6a22d28943a425be0143",
+      "measured": "2026-11-23T02:42:52.989Z",
+      "sha256": "9647b35af616ad0f4403b60b91efff519595950bcac33fb3bcb264614d26506e",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 88,
+      "thirdParty2xx": 17,
+      "example": 99,
+      "destinations": [
+        {
+          "label": "The Trade Desk · adsrvr.org",
+          "pointer": "/baseline/requests/254"
+        }
+      ]
+    },
+    {
+      "domain": "nodejs.org",
+      "id": "20261123-ef325e53569d26f8d86d7db09ccc9efb",
+      "measured": "2026-11-23T02:07:04.643Z",
+      "sha256": "529ee669bfeefcd2e69374af69012e20d9b2eff73e790543b264280d2d2e61fe",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "npr.org",
+      "id": "20261123-fc5c63fe33815a0271903afd25f506a7",
+      "measured": "2026-11-23T02:37:13.487Z",
+      "sha256": "50700685f6e2e22fb8b3c48dd552691148ab25ac14f7f3289fe08423d12cf910",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 728,
+      "thirdParty2xx": 248,
+      "example": 2,
+      "destinations": [
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/102"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/110"
+        },
+        {
+          "label": "Nielsen · imrworldwide.com",
+          "pointer": "/baseline/requests/156"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/200"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/224"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/329"
+        },
+        {
+          "label": "PubMatic · pubmatic.com",
+          "pointer": "/baseline/requests/359"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/420"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/510"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/592"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/641"
+        },
+        {
+          "label": "Equativ · smartadserver.com",
+          "pointer": "/baseline/requests/715"
+        }
+      ]
+    },
+    {
+      "domain": "nytimes.com",
+      "id": "20260907-a7a6f257e2b015c7c9c3df7f15a74bae",
+      "measured": "2026-09-07T04:48:54.149Z",
+      "sha256": "c1b6d89784db82bc9a9b9b7d8a699551dd7289791f59424fb611cdc44055430f",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 426,
+      "thirdParty2xx": 201,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/73"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/328"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/446"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/518"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/524"
+        },
+        {
+          "label": "PubMatic · pubmatic.com",
+          "pointer": "/baseline/requests/597"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/604"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/613"
+        },
+        {
+          "label": "TripleLift · 3lift.com",
+          "pointer": "/baseline/requests/636"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/685"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/698"
+        },
+        {
+          "label": "Lotame · crwdcntrl.net",
+          "pointer": "/baseline/requests/716"
+        }
+      ]
+    },
+    {
+      "domain": "paypal.com",
+      "id": "20261019-99d51b2c99f2554f4135ed0227d864a8",
+      "measured": "2026-10-19T10:57:18.745Z",
+      "sha256": "557a6f6e7e6681e06e508bbc5eac8e31a2b4f6cdb0add5eb2a149664ee901f7d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 116,
+      "thirdParty2xx": 106,
+      "example": 2,
+      "destinations": []
+    },
+    {
+      "domain": "pbskids.org",
+      "id": "20261123-0640a4a4419f6986b238a27a5822a865",
+      "measured": "2026-11-23T02:34:37.014Z",
+      "sha256": "b71caea2686144d767b2d31dc7f61ad6817fd16dec7b2aac9460b4ff5e4ff929",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 5,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "pinterest.com",
+      "id": "20261123-278a7d6f2918b824368319de4bc84daa",
+      "measured": "2026-11-23T02:44:48.936Z",
+      "sha256": "fc55bc785ac8aa697966353582cfc270f4eb14430db281e831e2b2f01683d183",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 126,
+      "thirdParty2xx": 124,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "pof.com",
+      "id": "20261123-8028a7df960cf4876562ceb8256dc234",
+      "measured": "2026-11-23T02:33:27.905Z",
+      "sha256": "9525e4bd7be4ce78363055c2d8479c02bceadf85b5167693bfec4444d15364e8",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 34,
+      "thirdParty2xx": 11,
+      "example": 61,
+      "destinations": []
+    },
+    {
+      "domain": "postgresql.org",
+      "id": "20261123-bae9ee533d695ba0dbbce149ab9ed4b9",
+      "measured": "2026-11-23T02:07:08.246Z",
+      "sha256": "5a1d3f0ba66e80802a4220e602bb87701ae65bd7055fb1b9ece466adeb61d078",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 5,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "psychologytoday.com",
+      "id": "20261123-943f15025be8627977f75916be79db75",
+      "measured": "2026-11-23T02:32:28.974Z",
+      "sha256": "0a2499e3f9672cd7cf2583eb78db9809b2d9ede6c2e8ba85560668a07e5a6cff",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 75,
+      "thirdParty2xx": 24,
+      "example": 58,
+      "destinations": [
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/82"
+        }
+      ]
+    },
+    {
+      "domain": "python.org",
+      "id": "20261123-082b02820d83ab31b49610b7efef933b",
+      "measured": "2026-11-23T02:06:45.294Z",
+      "sha256": "b7158bf081e4f36b991dee66eb2394ac531341d9bda7718e3f5d0afa3fdf855d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 4,
+      "thirdParty2xx": 4,
+      "example": 6,
+      "destinations": []
+    },
+    {
+      "domain": "rfc-editor.org",
+      "id": "20261123-40f973d8147c08c536f14ff7ad8b5714",
+      "measured": "2026-11-23T02:10:22.475Z",
+      "sha256": "aea6e79b1c3f5d7c6c7c52a20b2bb3dfc313e9fe080cb5fa97b71160c9026c5f",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 6,
+      "thirdParty2xx": 2,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "robinhood.com",
+      "id": "20261123-a6212eaca3939f9a3c0a45ad9667aecc",
+      "measured": "2026-11-23T02:29:29.217Z",
+      "sha256": "c72e237aba01eb9b793b0e513961f36e48205cd5739655131adda4de011202eb",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 71,
+      "thirdParty2xx": 16,
+      "example": 15,
+      "destinations": [
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/94"
+        }
+      ]
+    },
+    {
+      "domain": "roblox.com",
+      "id": "20261123-79565654f090360bd84a6961cf869f30",
+      "measured": "2026-11-23T02:33:54.861Z",
+      "sha256": "784f133061f743d6b562eee534ed9464ad13cab050a5e8b0276dc24c9dc56f0e",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 143,
+      "thirdParty2xx": 141,
+      "example": 2,
+      "destinations": []
+    },
+    {
+      "domain": "rust-lang.org",
+      "id": "20261123-6c20958dbf44a9aefc0f1b3cf5e32182",
+      "measured": "2026-11-23T02:06:59.876Z",
+      "sha256": "3db3a287354239a6a9bde7966067031d89a443c675458df86e07baf663e1ee94",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "scholastic.com",
+      "id": "20261123-1ba3e8b48524c98357980bd4e84f9158",
+      "measured": "2026-11-23T02:35:11.515Z",
+      "sha256": "f19e5fdeeaab691690a9a6641ea6593add86245ec6ccf4bf93f34f3c13069226",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 8,
+      "thirdParty2xx": 5,
+      "example": 12,
+      "destinations": []
+    },
+    {
+      "domain": "ssa.gov",
+      "id": "20261123-68a64751efe105952d2a6760d814e3b9",
+      "measured": "2026-11-23T02:45:59.753Z",
+      "sha256": "cade4338595d6f4a8f258ab3fcf45189bf64f5e11c18a0f852ab55231601765e",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 16,
+      "thirdParty2xx": 2,
+      "example": 22,
+      "destinations": []
+    },
+    {
+      "domain": "stanford.edu",
+      "id": "20261123-3d2c867e1fa327b17ca272f6db62b5f6",
+      "measured": "2026-11-23T02:08:51.438Z",
+      "sha256": "a80b455b0161a9dd4f6c2715a56383e8b5fd4cd309ad316ae8a884984e14bc21",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 72,
+      "thirdParty2xx": 60,
+      "example": 29,
+      "destinations": [
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/53"
+        }
+      ]
+    },
+    {
+      "domain": "starfall.com",
+      "id": "20261123-bba86433afc7cbd0c26e89b6eb3e749c",
+      "measured": "2026-11-23T02:35:59.310Z",
+      "sha256": "1d3db60ce3a92fdd80ba7a2a808c466a44da9f13e9f994c84618589ac75a3411",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "substack.com",
+      "id": "20261123-554741b347e22ccea6d772f312677b90",
+      "measured": "2026-11-23T02:15:31.071Z",
+      "sha256": "021929b85c15b73846fa3b184e04167ae53e54e7f631d28907c5f57c1c7344b4",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 209,
+      "thirdParty2xx": 198,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "target.com",
+      "id": "20261123-bf9c50db59cf8fab4f5f08e97e286fa2",
+      "measured": "2026-11-23T02:39:20.529Z",
+      "sha256": "e8435f835f10c5d9841aa1791802fd52b27fa9a19f5b3a9dff57becbb80dab1d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 249,
+      "thirdParty2xx": 173,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "HUMAN Security · px-cloud.net",
+          "pointer": "/baseline/requests/25"
+        },
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/114"
+        },
+        {
+          "label": "HUMAN Security · px-cdn.net",
+          "pointer": "/baseline/requests/168"
+        },
+        {
+          "label": "HUMAN Security · px-client.net",
+          "pointer": "/baseline/requests/233"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/242"
+        }
+      ]
+    },
+    {
+      "domain": "theguardian.com",
+      "id": "20261123-bed6324c3d2f143e41fc066a25719e46",
+      "measured": "2026-11-23T02:37:35.225Z",
+      "sha256": "367bd0132c7f32a91c5159c542eef9d90a0aee711b1d0c9ba70c8c09e2bc9ca4",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 603,
+      "thirdParty2xx": 237,
+      "example": 2,
+      "destinations": [
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/126"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/206"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/207"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/237"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/321"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/353"
+        },
+        {
+          "label": "PubMatic · pubmatic.com",
+          "pointer": "/baseline/requests/405"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/433"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/448"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/456"
+        },
+        {
+          "label": "TripleLift · 3lift.com",
+          "pointer": "/baseline/requests/478"
+        }
+      ]
+    },
+    {
+      "domain": "tinder.com",
+      "id": "20261123-fc55c4133ad9f3c0ea35a164203d29ca",
+      "measured": "2026-11-23T02:32:43.798Z",
+      "sha256": "582412f5a8c49f86a7ad4750c85a27d5a9ce8285372cec9bdc0bc1a7c209f0db",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 2,
+      "thirdParty2xx": 2,
+      "example": 17,
+      "destinations": []
+    },
+    {
+      "domain": "torproject.org",
+      "id": "20261123-20a0e2f772ac0d8e340efab236f7ab11",
+      "measured": "2026-11-23T02:08:18.203Z",
+      "sha256": "129e402b54bb80cf7af2a2c6f9db33c9e8b7e05b03bc0ce8b3be74092cd60c22",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "twitch.tv",
+      "id": "20261123-41f94f42cd4ac44ba311a9b044d5b5a8",
+      "measured": "2026-11-23T02:45:07.628Z",
+      "sha256": "de9290b42d61fbe6babd4bfed47b01b0e9a7f33397b2eb3254cccebad064d116",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 90,
+      "thirdParty2xx": 78,
+      "example": 109,
+      "destinations": [
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/289"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/295"
+        },
+        {
+          "label": "Nielsen · imrworldwide.com",
+          "pointer": "/baseline/requests/321"
+        }
+      ]
+    },
+    {
+      "domain": "un.org",
+      "id": "20260811-b4d7379bcada0585c8b50c908d84ece5",
+      "measured": "2026-08-11T04:19:13.137Z",
+      "sha256": "cafceda7641a8e2ec7ebe6f81da1702c7be3dbef3984304c57cd41327b54bb2d",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 10,
+      "thirdParty2xx": 5,
+      "example": 3,
+      "destinations": []
+    },
+    {
+      "domain": "usa.gov",
+      "id": "20261123-1fa491365a63be52f536cc283dc2d074",
+      "measured": "2026-11-23T02:45:53.302Z",
+      "sha256": "33a65ecf85f929d7dba123d1c5b49d2dfd9e1ddbb176b7e6cca8a28eddabb3b9",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 15,
+      "thirdParty2xx": 5,
+      "example": 27,
+      "destinations": []
+    },
+    {
+      "domain": "usatoday.com",
+      "id": "20261123-469af4ce6b28f7f65a78d29821ac1448",
+      "measured": "2026-11-23T02:37:54.996Z",
+      "sha256": "1f067da55f3da65ed69fa8c36169f715483ed2fde6c6b40795aca91ebb20b600",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 770,
+      "thirdParty2xx": 224,
+      "example": 10,
+      "destinations": [
+        {
+          "label": "Criteo · criteo.com",
+          "pointer": "/baseline/requests/87"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/134"
+        },
+        {
+          "label": "Comscore · scorecardresearch.com",
+          "pointer": "/baseline/requests/135"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/171"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/214"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/245"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/272"
+        },
+        {
+          "label": "PubMatic · pubmatic.com",
+          "pointer": "/baseline/requests/273"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/287"
+        },
+        {
+          "label": "Taboola · taboola.com",
+          "pointer": "/baseline/requests/461"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/490"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/673"
+        },
+        {
+          "label": "Equativ · smartadserver.com",
+          "pointer": "/baseline/requests/679"
+        },
+        {
+          "label": "TripleLift · 3lift.com",
+          "pointer": "/baseline/requests/721"
+        },
+        {
+          "label": "Lotame · crwdcntrl.net",
+          "pointer": "/baseline/requests/832"
+        }
+      ]
+    },
+    {
+      "domain": "w3.org",
+      "id": "20261123-2f99add74a45c50fe76db0028b597b9d",
+      "measured": "2026-11-23T02:10:10.130Z",
+      "sha256": "ba9d363bb6a2baccf14c5a53221aad3d8f519d2740676343b58b084e3f81fac2",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "walgreens.com",
+      "id": "20261123-a15eba9c2c699fab8d394257a5eb4780",
+      "measured": "2026-11-23T02:31:06.396Z",
+      "sha256": "abffe834ed7ceec06d78ef687eeeaf74ec659950e0cd579d8071b2b84689e3ca",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 137,
+      "thirdParty2xx": 64,
+      "example": 3,
+      "destinations": [
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/69"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/100"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/234"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/247"
+        },
+        {
+          "label": "TripleLift · 3lift.com",
+          "pointer": "/baseline/requests/248"
+        }
+      ]
+    },
+    {
+      "domain": "walmart.com",
+      "id": "20261123-f97dfcca08b0fdc5beceafd59613a734",
+      "measured": "2026-11-23T02:38:43.416Z",
+      "sha256": "22dc15e397ec23ca6f8d1a4d39e8005669e35187f6301fa96a3f5777c2564fae",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 333,
+      "thirdParty2xx": 328,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "HUMAN Security · px-cloud.net",
+          "pointer": "/baseline/requests/139"
+        },
+        {
+          "label": "Criteo · criteo.com",
+          "pointer": "/baseline/requests/336"
+        },
+        {
+          "label": "HUMAN Security · px-client.net",
+          "pointer": "/baseline/requests/338"
+        }
+      ]
+    },
+    {
+      "domain": "weather.gov",
+      "id": "20261123-e65045509d8e4fbf63247a36a98cdc1d",
+      "measured": "2026-11-23T02:46:18.420Z",
+      "sha256": "3dfa96f5d6ed2c09271bb6ed660c79b17a94f2f6a072f697e22581674818f313",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 10,
+      "thirdParty2xx": 4,
+      "example": 34,
+      "destinations": []
+    },
+    {
+      "domain": "webmd.com",
+      "id": "20261123-5d21ed347177ee125888b67b80e92a61",
+      "measured": "2026-11-23T02:29:37.042Z",
+      "sha256": "47599df6f35a3d9a61cbe922a56c38d01c219f85ce3d92ea4089eeed5b1d2dc9",
+      "status": "partial",
+      "gpc": false,
+      "thirdPartyRequests": 791,
+      "thirdParty2xx": 250,
+      "example": 1,
+      "destinations": [
+        {
+          "label": "Adobe · adobedtm.com",
+          "pointer": "/baseline/requests/19"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/186"
+        },
+        {
+          "label": "Index Exchange · casalemedia.com",
+          "pointer": "/baseline/requests/280"
+        },
+        {
+          "label": "OpenX · openx.net",
+          "pointer": "/baseline/requests/324"
+        },
+        {
+          "label": "Magnite · rubiconproject.com",
+          "pointer": "/baseline/requests/521"
+        },
+        {
+          "label": "Criteo · criteo.com",
+          "pointer": "/baseline/requests/563"
+        },
+        {
+          "label": "Equativ · smartadserver.com",
+          "pointer": "/baseline/requests/578"
+        },
+        {
+          "label": "PubMatic · pubmatic.com",
+          "pointer": "/baseline/requests/653"
+        },
+        {
+          "label": "LinkedIn · ads.linkedin.com",
+          "pointer": "/baseline/requests/686"
+        },
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/688"
+        },
+        {
+          "label": "Sovrn · lijit.com",
+          "pointer": "/baseline/requests/694"
+        },
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/706"
+        }
+      ]
+    },
+    {
+      "domain": "wellsfargo.com",
+      "id": "20261123-a8ad17bf680299050245088239bc336e",
+      "measured": "2026-11-23T02:27:40.716Z",
+      "sha256": "06fb689a4f01b5dadb310f1f0ab4d245265f1dd83b29f7433c3aec062580eab6",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 82,
+      "thirdParty2xx": 55,
+      "example": 2,
+      "destinations": [
+        {
+          "label": "Adobe · demdex.net",
+          "pointer": "/baseline/requests/116"
+        },
+        {
+          "label": "Amazon Ads · amazon-adsystem.com",
+          "pointer": "/baseline/requests/124"
+        }
+      ]
+    },
+    {
+      "domain": "who.int",
+      "id": "20261123-81cfeaa4ef50d44ab0d743f82c08d248",
+      "measured": "2026-11-23T02:10:33.139Z",
+      "sha256": "3de0e99796bb4c66f298f3e1c7ff6bac44ddaebbeec84d999480cb8f9d2486e3",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 49,
+      "thirdParty2xx": 30,
+      "example": 2,
+      "destinations": []
+    },
+    {
+      "domain": "wikipedia.org",
+      "id": "20261123-d1fa5d0ba2e93aa20dd1523f137b9706",
+      "measured": "2026-11-23T02:36:32.987Z",
+      "sha256": "f5f9afdaddb67a9308b79ff3eb1b91dc9c16862d73f8b4b9470210d8a082e128",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "wordpress.org",
+      "id": "20261123-612ad6cf0dd88988d2d797a2afc9a886",
+      "measured": "2026-11-23T02:13:19.468Z",
+      "sha256": "2df0ec9b510a30d5877dd70fb28cf805c510e13e30a4ea5d54c6e8a8d75ca703",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 20,
+      "thirdParty2xx": 13,
+      "example": 11,
+      "destinations": []
+    },
+    {
+      "domain": "x.com",
+      "id": "20260817-5d2d053e206754e91c19aff33004d13a",
+      "measured": "2026-08-17T06:13:11.538Z",
+      "sha256": "6193f7017d3bea402885da5052d7d26f1e682bd1033b294d4b02ca05430b0347",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 453,
+      "thirdParty2xx": 452,
+      "example": 1,
+      "destinations": []
+    },
+    {
+      "domain": "xkcd.com",
+      "id": "20261123-7c759c8a8506abab96308481cacc9609",
+      "measured": "2026-11-23T02:15:04.794Z",
+      "sha256": "e907733ff501dead6c60894753a8b48a760878de7091a8f611577876dc3836f9",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 0,
+      "thirdParty2xx": 0,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "ycombinator.com",
+      "id": "20261123-881f5462e1b38befde54a3973222a94d",
+      "measured": "2026-11-23T02:12:52.740Z",
+      "sha256": "fed81ecd4146e713f2aa3bab426125ef880f2f4ebec3f86f232f6029d61f40df",
+      "status": "different-scope",
+      "gpc": false,
+      "thirdPartyRequests": null,
+      "thirdParty2xx": null,
+      "example": null,
+      "destinations": []
+    },
+    {
+      "domain": "youtube.com",
+      "id": "20261123-f4d1d6cb000293b370a09b47ddaba2dd",
+      "measured": "2026-11-23T02:43:22.461Z",
+      "sha256": "fe9e3058dde2b95c23d5f2949248745d900bc25aec680d71650c88dc59f74404",
+      "status": "recorded",
+      "gpc": false,
+      "thirdPartyRequests": 108,
+      "thirdParty2xx": 104,
+      "example": 9,
+      "destinations": [
+        {
+          "label": "Google · doubleclick.net",
+          "pointer": "/baseline/requests/23"
+        }
+      ]
+    }
+  ],
+  "archivedChoices": [
+    {
+      "domain": "foxnews.com",
+      "id": "20260702-3e528efe85afcd9a3f5c26fbb5f3d327",
+      "measured": "2026-07-02T14:34:18.402Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "4cbe4dbebe8bb04c9523811d43e05a452ccab05841e652333f24bcd2af33726a"
+    },
+    {
+      "domain": "apnews.com",
+      "id": "20260702-3f5a6e84e5855df1ffd486d5f2067bd4",
+      "measured": "2026-07-02T14:37:36.586Z",
+      "verified": false,
+      "capped": true,
+      "sha256": "2b0c5b43cb101c044654cb912854a18bcedba0002cdf84bca6e7461d61bf045b"
+    },
+    {
+      "domain": "coolmathgames.com",
+      "id": "20260702-72d984851fe81e61aa12211b8347cbab",
+      "measured": "2026-07-02T14:33:12.479Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "cd97f4b86ef9f81b516f003f6a96265d2066ba1325cb73d762b2159758b40b32"
+    },
+    {
+      "domain": "npr.org",
+      "id": "20260702-74b79a8d1cc1bd9cffeefab7ea0890bc",
+      "measured": "2026-07-02T14:36:04.063Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "5f98264989d378a24e556c78240a7de99bc38bb9322a4a419a5d1351ad7bd4f2"
+    },
+    {
+      "domain": "everydayhealth.com",
+      "id": "20260702-acf75b1b9869a41e834643332473be1a",
+      "measured": "2026-07-02T14:28:36.501Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "c80de8ecc9463cd8148238589f8259d3e6c50f306f4a7a5778df947f3cd7c25a"
+    },
+    {
+      "domain": "usatoday.com",
+      "id": "20260702-b8445483e9b70421d637fc1a38eb6ca4",
+      "measured": "2026-07-02T14:37:00.816Z",
+      "verified": false,
+      "capped": true,
+      "sha256": "1ac04c04540e9cd000a066a738ee0bd9af577fe2bb22871146aa21bef05b45ff"
+    },
+    {
+      "domain": "nytimes.com",
+      "id": "20260702-e89ba83ad8f1bb1b4c98aef2ce0a9685",
+      "measured": "2026-07-02T14:34:44.197Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "3eb0b16919593ca152b3b4c77f3b9b0d45d430552e7b2dd25f8a34577ee5d7ca"
+    },
+    {
+      "domain": "healthline.com",
+      "id": "20260702-efb168f0fbc2bca515830575e8208fa4",
+      "measured": "2026-07-02T14:26:53.983Z",
+      "verified": false,
+      "capped": false,
+      "sha256": "d51af63d61556b440a564f2fed66c7d30e5bc16c0facce609b01c53938324885"
+    },
+    {
+      "domain": "khanacademy.org",
+      "id": "20260714-ad6a59f306b5ef20da4a0adcfa4eac63",
+      "measured": "2026-07-14T03:26:12.677Z",
+      "verified": true,
+      "capped": false,
+      "sha256": "2e62e179b6162f014af3fdd81e14a4b3f268179cde9d0fe819491ccda707d729"
     }
   ]
 }

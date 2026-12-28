@@ -442,6 +442,12 @@ ID, time, scanner version and relevant JSON paths. The
 coverage requirements. An unknown typing count is `null`. Only an eligible test
 can report zero observed transmissions.
 
+Use [website activities](https://sitebehavior.org/investigate/actions/) to
+check cookie choices, search results, reading, forms and games. The read-only
+connector exposes the same sources through `check_action`. The
+[experiment guide](docs/action-studies.md) covers separate local tests on
+pages you have permission to use.
+
 ## API
 
 Send JSON to `POST /api/v3/scan` on your own scanner. This example uses a

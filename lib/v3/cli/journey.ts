@@ -12,6 +12,7 @@ import { changesChoice, design, parsePlan, passivePlan, PLAN_LIMIT, REPORT_LIMIT
 import { check } from "../journey/shape";
 import { LOCAL_RECORDING, recordedVisit } from "../local-recording";
 import { saveLocalCase } from "./record";
+import { experiment, readActions } from "../actions/protocol";
 
 type Writer = (s: string) => void;
 
@@ -78,6 +79,14 @@ export async function findingsCommand(args: string[], out: Writer, err: Writer) 
     if (expected && expected !== sourceSha256) {
       err("The input SHA-256 does not match the supplied digest.\n");
       return 1;
+    }
+    if (input?.schema === experiment) {
+      check(size <= REPORT_LIMIT && opts.plan && !opts.key && !opts.checkpoint && !opts.disclosure);
+      const { loadActionPlan } = await import("./actions");
+      const { actionFindings, actionMarkdown } = await import("../actions/findings");
+      const result = actionFindings(readActions(input, await loadActionPlan(opts.plan)), sourceSha256);
+      out(format === "markdown" ? actionMarkdown(result) : JSON.stringify(result) + "\n");
+      return 0;
     }
     if (investigation(input)) {
       const result = await studyResult(file, opts);

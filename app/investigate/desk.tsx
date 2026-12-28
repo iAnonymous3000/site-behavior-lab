@@ -181,6 +181,7 @@ export function InspectionDesk({ example: packed, base = "", rows, edition }: {
           <SiteSearch key={revision} base={base} onLookup={setLookupOrigin} onSearch={setSearching} />}
         {!study && !online && !book && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
           <a href={base + "/investigate/mozilla/"}>Read the Mozilla investigation</a>
+          <a href={base + "/investigate/actions/"}>Check what changes after a click</a>
           <a href={base + "/investigate/verify/"}>Check a finding yourself</a>
           <a href={base + "/"}>Scan a public page</a>
         </div>}

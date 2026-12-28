@@ -70,6 +70,7 @@
   "lib/url-safety.test.ts": "asserts elapsed time under 1000 ms",
   "lib/v1-release-contract.test.ts": "commits in fixture repos without disabling Git auto maintenance, which can race the fixture teardown",
   "lib/v3-accuracy-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 HTTP fixtures",
+  "lib/v3-actions-browser.test.ts": "launches Chromium through the guarded proxy against a single local action fixture",
   "lib/v3-arm-deadline-evidence.test.ts": "uses a mock clock to distinguish the browser drain deadline from a completed partial visit",
   "lib/v3-beacon-preflight.test.ts": "launches Chromium against two local origins to verify preflights and analytics receipts",
   "lib/v3-consent-evidence.test.ts": "checks consent context and bounded browser API observations in Chromium",

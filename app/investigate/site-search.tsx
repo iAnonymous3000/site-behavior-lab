@@ -113,7 +113,7 @@ function Baseline({ item, base }: { item: SearchResult; base: string }) {
 
 export function PublicLookup({ origin, base, rows, edition }: { origin: string; base: string; rows: CaseRows; edition: Library }) {
   const domain = new URL(origin).hostname;
-  const { report, review, federal, registration, archive } = lookupIn(edition, domain);
+  const { report, review, federal, registration, archive, activities } = lookupIn(edition, domain);
   const summary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const result = summary.current;
@@ -132,8 +132,18 @@ export function PublicLookup({ origin, base, rows, edition }: { origin: string; 
       <p role="status">Results for <strong><bdi>{domain}</bdi></strong> · {review && report ? "Reviewed questions and a public scan" :
         review ? "Reviewed questions from an earlier study" : report ? "Public scan" :
         archive ? `${archive.count} archived ${archive.count === 1 ? "visit" : "visits"} · Latest ${archive.date.slice(0, 10)} UTC. No current baseline.` :
-        "No matching public scan in this snapshot."}</p>
+        activities.length ? "Related studies or statements. No current baseline." : "No matching public scan in this snapshot."}</p>
     </div>
+    {!!activities.length && <div className={c.directory}>
+      <strong>What happens during an activity?</strong>
+      {activities.map(a => <p key={a.id}>
+        <a href={base + "/investigate/actions/#" + a.id}>{a.title}</a>
+        {" · "}{a.coverage === "context" ? "Operator statement" : a.coverage === "untested" ? "Choice untested" :
+          a.coverage === "partial" ? "Partial test" : "Measured"}
+        {a.measured ? " · " + a.measured.slice(0, 10) : a.published ? " · Published " + a.published : " · Undated"}
+      </p>)}
+      <p className={s.muted}>Check the tested action, publisher and date. A homepage visit may cover only the first step.</p>
+    </div>}
     {review && <ReviewCards item={review} {...reviewIn(edition, review)} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
     {report && <Baseline item={report} base={base} />}
     {archive && <div className={c.directory}>

@@ -1,6 +1,7 @@
 import { lookupIn, reviewIn, type Library, type Published } from "./edition";
 import index from "./publications.json";
 import type { PublicCase } from "./questions";
+import { studies } from "./action-studies";
 
 export { archiveScope, federalCount, matchesDomain, sourceUrl, type CaseRows, type Earlier, type Published } from "./edition";
 
@@ -10,7 +11,10 @@ export const publications: Published[] = index.items;
 export const manifestDigest = index.manifest;
 export const reviewEvents: Record<string, string[]> = index.reviewEvents;
 export const history = index.history;
-const edition: Library<Published> = { publications, history, reviewEvents };
+export const archivedVisits = index.archivedVisits;
+const activities = studies.map(({ domain, id, title, coverage, measured, published }) =>
+  ({ domain, id, title, coverage, measured, published }));
+const edition: Library<Published> = { publications, history, reviewEvents, activities };
 export const lookup = (domain: string) => lookupIn(edition, domain);
 export const reviewMetadata = (item: PublicCase) => reviewIn(edition, item);
 

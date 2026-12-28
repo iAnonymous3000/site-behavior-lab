@@ -7,6 +7,9 @@ and [privacy notice](https://sitebehavior.org/privacy/) before submitting a URL.
 
 ## Read or challenge a finding
 
+For cookie choices and visits beyond a homepage, read the
+[action studies and local experiment guide](action-studies.md).
+
 Try the [CDC example with Python alone](../research/investigation-evaluation.md#reproduce-a-public-timing-finding-from-the-original-file).
 Check the [validation data](https://sitebehavior.org/agents/validation.json)
 for sample sizes, missing evidence and controlled results.

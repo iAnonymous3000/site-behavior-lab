@@ -31,7 +31,14 @@ export function catalogDestinations(arm: ScanArmV3, digest: ScanReportV3["proven
     const label = catalogLabel(row.domain, digest);
     if (label && !found.has(label)) found.set(label, i);
   });
-  return [...found].map(([label, i]) => ({ label, pointer: "/leadArm/network/" + i }));
+  return [...found].map(([label, i]) => {
+    const row = arm.network[i];
+    const method = ["GET", "POST", "HEAD"].includes(row.method) ? row.method : "Other";
+    const resource = ["script", "stylesheet", "image", "font", "fetch", "xhr", "document", "ping"].includes(row.resourceType)
+      ? row.resourceType : "other";
+    return { label, pointer: "/leadArm/network/" + i, method, resource, status: row.status,
+      phase: row.phase === "passive-load" ? "initial load" : row.phase === "scroll-interaction" ? "scroll" : "other" };
+  });
 }
 
 export function examples(report: ScanReportV3, question: VisitQuestion): Example[] {

@@ -68,7 +68,10 @@ export default function AgentsPage() {
           <ol>
             <li>Use <code>lookup</code> for one site and <code>search</code> with a public domain and topic.</li>
             <li>Use <code>fetch</code> with an exact result ID. Check the answer against its dated document and original rows.</li>
-            <li>Use <code>compare</code> with <code>gpc</code>, <code>blocking</code> or <code>history</code>.
+            <li>Use <code>check_action</code> with a domain and activity to check{" "}
+              <a href={base + "/investigate/actions/"}>cookie choices, searches, forms and other actions</a>.
+              Cite the original publisher and the step they tested. Separate outside research and operator statements from Lab visits.</li>
+            <li>Use <code>compare</code> with <code>consent</code>, <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
             <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}
               <code>refusal</code>, <code>policy</code> or <code>markers</code>. The link opens a review page.
@@ -79,7 +82,8 @@ export default function AgentsPage() {
           <h3 id="collection">Count across the collection</h3>
           <p>Use <code>coverage</code> to list every current baseline, date and available check.
             Use <code>aggregate</code> for a count, such as how many visits supported a GPC comparison.
-            Search returns at most ten matches and can include skipped checks.</p>
+            Search returns at most ten matches and can include skipped checks. Older visits in <code>archivedVisits</code> and{" "}
+            <code>actionStudies</code> have their own methods and stay outside those totals.</p>
           <p>In the <a href={base + "/agents/investigations.json"}>collection index</a>, choose a metric under{" "}
             <code>aggregates</code>. Follow each site’s citation to its original report under <code>scans</code>.
             Keep partial counts separate from complete counts. A skipped test leaves the answer unknown.</p>

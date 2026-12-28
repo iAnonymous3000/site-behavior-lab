@@ -1,7 +1,11 @@
 /** Build-time only. The browser and edge worker get a finite snapshot and
  * have neither a store binding nor a fetch callback in the lookup code. */
 import { readFileSync } from "node:fs";
-import { loadCorpusOverview } from "../../corpus-overview";
+import { loadCorpusOverview, type DirectoryEntry } from "../../corpus-overview";
+import { readStaticReportBundle } from "../../static-report-files";
+import { sha256BytesHex } from "../../sha256";
+import { sameWebsiteName } from "../website-name";
+import { findTrackerMatch } from "../../tracker-catalog";
 import { buildDirectorySites } from "../../directory-view";
 import { parseCorrectionsLedger, reportCorrections } from "../../corrections-ledger-model";
 import { parseStrictJson } from "../../strict-json";
@@ -107,6 +111,97 @@ function observations(study: NonNullable<ReturnType<typeof readPublishedStudy>>,
   };
 }
 
+// Use the latest in-scope attempt even if it failed. Never hunt backwards
+// for a success, pool directory counts or treat a redirect as another site.
+export async function archiveSample(entries: DirectoryEntry[]) {
+  const latest = new Map<string, DirectoryEntry>();
+  for (const row of entries) {
+    const domain = row.siteKey;
+    if (!domain || row.schemaVersion !== 1 || row.device !== "desktop" ||
+        row.comparisonType !== "shields" || row.consentMode !== "observe") continue;
+    const prior = latest.get(domain);
+    if (!prior || row.scannedAt > prior.scannedAt || (row.scannedAt === prior.scannedAt && row.id > prior.id)) {
+      latest.set(domain, row);
+    }
+  }
+  const visits = [];
+  for (const domain of [...latest.keys()].sort()) {
+    const entry = latest.get(domain)!;
+    const file = await readStaticReportBundle("public/reports", entry.id);
+    if (file.outcome !== "found" || file.stored.schemaVersion !== 1 ||
+        file.stored.report.reportType !== "comparison" || file.stored.report.comparisonType !== "shields") {
+      throw new Error("Recheck the historical publication and sidecar");
+    }
+    const { baseline } = file.stored.report;
+    const c = baseline.conditions;
+    const requested = new URL(c.requestedUrl);
+    const final = new URL(c.finalUrl);
+    const status = entry.runOutcome !== "complete" || entry.status === null || entry.status < 200 || entry.status >= 300
+      ? "failed" : !sameWebsiteName(requested.hostname, domain) || !sameWebsiteName(final.hostname, domain) ||
+        requested.pathname !== "/" || c.shieldsMode !== "classification" ? "different-scope"
+      : entry.capped || !entry.requestEvidenceComplete ? "partial" : "recorded";
+    const usable = status === "recorded" || status === "partial";
+    const outside = baseline.requests.filter(r => r.thirdParty);
+    if (entry.thirdPartyRequests !== outside.length) throw new Error("Historical request totals disagree");
+    const successful = outside.filter(r => r.method !== "OPTIONS" && !r.blockedByShields &&
+      r.status !== null && r.status >= 200 && r.status < 300);
+    // Repeat only a recorded attribution still present in the reviewed
+    // vocabulary. Never expose arbitrary hosts or reclassify an old row.
+    const destinations = new Map<string, number>();
+    if (usable) for (const row of successful) {
+      const recorded = row.tracker;
+      if (recorded?.confidence !== "curated") continue;
+      const match = findTrackerMatch(recorded.domain);
+      if (!match || match.domain !== recorded.domain || match.entity !== recorded.entity) continue;
+      const label = match.entity + " · " + match.domain;
+      if (!destinations.has(label)) destinations.set(label, baseline.requests.indexOf(row));
+    }
+    const count = (n: number) => usable && (status === "recorded" || n > 0) ? n : null;
+    visits.push({ domain, id: entry.id, measured: c.scannedAt, sha256: sha256BytesHex(new TextEncoder().encode(file.wire)),
+      status, gpc: c.gpcEnabled, thirdPartyRequests: count(outside.length), thirdParty2xx: count(successful.length),
+      example: usable && successful.length ? baseline.requests.indexOf(successful[0]) : null,
+      destinations: [...destinations].map(([label, i]) => ({ label, pointer: "/baseline/requests/" + i })) });
+  }
+  return visits;
+}
+
+// Review these attempts independently of the archive sample. Requiring
+// the recorded interaction prevents a pair of different pre-choice counts
+// from becoming a banner comparison. New outcomes require editorial review.
+async function archivedChoices(entries: DirectoryEntry[]) {
+  const attempts = [];
+  const pairs = entries.filter(e => e.comparisonType === "consent" && e.device === "desktop" &&
+    e.consentMode === "accept-all" && e.siteKey).sort((a, b) => a.id < b.id ? -1 : 1);
+  for (const row of pairs) {
+    const read = await readStaticReportBundle("public/reports", row.id);
+    if (read.outcome !== "found" || !row.siteKey) throw new Error("Missing consent publication");
+    const { stored } = read;
+    let verified = false;
+    if (stored.schemaVersion === 1 && stored.report.reportType === "comparison") {
+      const { baseline, variant } = stored.report;
+      if (baseline.consentInteraction?.mode !== "accept-all" || variant.consentInteraction?.mode !== "reject-all" ||
+          [baseline, variant].some(a => a.consentInteraction?.clicked !== false ||
+            !sameWebsiteName(new URL(a.conditions.finalUrl).hostname, row.siteKey!))) {
+        throw new Error("Review changed historical interaction");
+      }
+    } else if (stored.schemaVersion === 2 && stored.schemaRevision === 2 && stored.report.reportType === "comparison") {
+      const { baseline, variant, comparability } = stored.report;
+      const counts = comparability.perMetric["raw-counts"];
+      if (baseline.conditions.consent !== "accept-all" || variant.conditions.consent !== "reject-all" ||
+          counts.eligible || !counts.reasons.includes("unknown-dimension:egress.region") ||
+          [baseline, variant].some(a => !a.evidence.consent?.controlActivated ||
+            a.evidence.consent.choiceState !== "verified" || !a.evidence.consent.reverifiedAfterReload ||
+            a.subject.observed?.registrableDomain !== row.siteKey)) {
+        throw new Error("Review changed consent verification");
+      }
+      verified = true;
+    } else throw new Error("Review historical consent format");
+    attempts.push({ domain: row.siteKey, id: row.id, measured: row.scannedAt, verified,
+      capped: row.capped, sha256: sha256BytesHex(new TextEncoder().encode(read.wire)) });
+  }
+  return attempts;
+}
+
 export async function compilePublications(prior: Record<string, Earlier>, commit: string | null, previous: string) {
   if ((commit !== null && !/^[a-f0-9]{40}$/.test(commit)) || !/^[a-f0-9]{40}$/.test(previous)) {
     throw new Error("Expected full publication revisions");
@@ -168,5 +263,10 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
   const history = buildDirectorySites(entries.filter(row => !reportCorrections(corrections, row.id).suppressIndexing))
     .map(site => ({ domain: site.domain, path: site.profilePath, count: site.reportCount, date: site.latest.scannedAt }))
     .sort((a, b) => a.domain === b.domain ? 0 : a.domain < b.domain ? -1 : 1);
-  return { revision: commit, previous, reviewEvents, manifest: published.summary.manifestSha256, items, history };
+  const active = entries.filter(row => {
+    const state = reportCorrections(corrections, row.id);
+    return !state.suppressIndexing && state.subjectEvents.every(e => e.state === "active");
+  });
+  return { revision: commit, previous, reviewEvents, manifest: published.summary.manifestSha256, items, history,
+    archivedVisits: await archiveSample(active), archivedChoices: await archivedChoices(active) };
 }

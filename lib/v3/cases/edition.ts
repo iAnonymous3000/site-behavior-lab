@@ -4,6 +4,7 @@ import { directoryAgency, federalRegistration } from "../federal-registry";
 import type index from "./publications.json";
 import { reviewedCase, sourceAt, type PublicCase } from "./questions";
 import type { Example } from "./examples";
+import type { Study } from "./action-studies";
 import type { Family } from "../coverage";
 
 export type Earlier = {
@@ -41,6 +42,7 @@ export type Library<T extends Baseline | Published = Baseline> = {
   publications: T[];
   history: typeof index.history;
   reviewEvents: Record<string, string[]>;
+  activities: Pick<Study, "domain" | "id" | "title" | "coverage" | "measured" | "published">[];
 };
 
 export const archiveScope = "The count and latest date exclude corrected, superseded or withdrawn reports. The site page also lists those reports.";
@@ -58,7 +60,7 @@ export function reviewIn({ publications, reviewEvents }: Library<Baseline | Publ
 
 export const matchesDomain = sameWebsiteName;
 
-export function lookupIn<T extends Baseline | Published>({ publications, history }: Library<T>, domain: string) {
+export function lookupIn<T extends Baseline | Published>({ publications, history, activities }: Library<T>, domain: string) {
   const report = publications.find(row => matchesDomain(domain, row.domain));
   const root = domain.replace(/^www\./, "");
   const agency = directoryAgency(root);
@@ -67,5 +69,6 @@ export function lookupIn<T extends Baseline | Published>({ publications, history
     source: directory.source, sha256: directory.sha256
   } : undefined;
   const archive = history.find(site => matchesDomain(domain, site.domain));
-  return { domain, report, review: reviewedCase(domain), federal, registration: federalRegistration(root), archive };
+  return { domain, report, review: reviewedCase(domain), federal, registration: federalRegistration(root), archive,
+    activities: activities.filter(s => matchesDomain(domain, s.domain)) };
 }
