@@ -1,20 +1,20 @@
 {
-  "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
-  "previous": "f2ab209c49a5d4146b90c307ef7966d57424d657",
+  "revision": null,
+  "previous": "9d8688fb2905ac397698d9a13efd1334167d0990",
   "reviewEvents": {
     "cdc": [],
     "medicare": [],
     "mozilla": []
   },
-  "manifest": "3c61be0c607ce62363d76324d9a4c9e80c32c6b3839fbdfe1310e24a895cf751",
+  "manifest": "8ab8f6841ab86656a0774e3a2ddbb89f3bc215ac209fefdb5b9962511d5e33fd",
   "items": [
     {
-      "id": "20261221-4be7c043e6a8bcbdb86b06f9e8fea8cd",
+      "id": "20261228-d7d99c5d9ba32a7713c3c6c098c88e35",
       "domain": "example.com",
-      "measured": "2026-12-21T11:44:48.531Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "71fc96832c61aa32f091d80da076d81d1197c04072e64dcbb247d9754272abfa",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T12:59:58.059Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "13cade2ac45c56deddce3dbbfa3787b067199e6a11af5f738227472fb5a8c9ac",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -112,14 +112,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-c5f26a940da9f354ea470857ea5c2265",
-        "measured": "2026-12-19T09:41:10.848Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "7ee45ea0115f70dd54fb9505019dfe0fb6d845cfc6a1b214c3d24dcf4a1779c0",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-4be7c043e6a8bcbdb86b06f9e8fea8cd",
+        "id": "20261221-4be7c043e6a8bcbdb86b06f9e8fea8cd",
+        "measured": "2026-12-21T11:44:48.531Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "71fc96832c61aa32f091d80da076d81d1197c04072e64dcbb247d9754272abfa",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-d7d99c5d9ba32a7713c3c6c098c88e35",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -147,12 +147,12 @@
       ]
     },
     {
-      "id": "20261221-c8e1a3c9e3822ea18238e01deba46bc5",
+      "id": "20261228-d7a64cf4e803bec932c2f0648e870397",
       "domain": "mozilla.org",
-      "measured": "2026-12-21T11:44:54.389Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "e6be37f833f16c1f059721385de7eac72852388d3e19ca7e398b1682509c7103",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:00:05.739Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "c1b3776a08efab2cf6fb4f458340a5a300519db4cca3a308c371403cdd2d5219",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [
@@ -281,26 +281,26 @@
         }
       ],
       "earlier": {
-        "id": "20261219-165fce3fb1e07ca3bed5fc3312339e8f",
-        "measured": "2026-12-19T09:41:17.209Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "4f84c033931a6e558386f1e1f1a851f5c8d91686473e319bb36baf3b04e0c3f9",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-c8e1a3c9e3822ea18238e01deba46bc5",
+        "id": "20261221-c8e1a3c9e3822ea18238e01deba46bc5",
+        "measured": "2026-12-21T11:44:54.389Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "e6be37f833f16c1f059721385de7eac72852388d3e19ca7e398b1682509c7103",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-d7a64cf4e803bec932c2f0648e870397",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": true,
-          "answer": "Same-site analytics patterns appeared in both visits.",
+          "answer": "Only the baseline visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 69 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 57 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -316,12 +316,12 @@
       ]
     },
     {
-      "id": "20261221-90efab30e39896483243913d4d0eae26",
+      "id": "20261228-a6ccc2300c70b61173f97ccc846ff818",
       "domain": "wikipedia.org",
-      "measured": "2026-12-21T11:44:58.596Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "acf71596278900aec226fdc20ca22878686c0be29d9e73f7993f9db77876fd2c",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:00:11.776Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "48dfbd3208c00633a00f66ee227c2fc1aac7ba1b3dc649b9d4ffffc47f60a4a5",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -419,14 +419,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-96defdeaa29e0daa523825a26d0722a2",
-        "measured": "2026-12-19T09:41:21.676Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "e23411bfb2bbfd1bdd3f6ec3dd21cbc2392bceb4994f52a5ee4e0a2cdb826c7d",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-90efab30e39896483243913d4d0eae26",
+        "id": "20261221-90efab30e39896483243913d4d0eae26",
+        "measured": "2026-12-21T11:44:58.596Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "acf71596278900aec226fdc20ca22878686c0be29d9e73f7993f9db77876fd2c",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-a6ccc2300c70b61173f97ccc846ff818",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -454,16 +454,16 @@
       ]
     },
     {
-      "id": "20261221-5e9db972dc3c07a045f420b0195d45d1",
+      "id": "20261228-1ae248b471c66772a2d6e32b8a708395",
       "domain": "duckduckgo.com",
-      "measured": "2026-12-21T11:45:03.416Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "08bf21fcde4b25e5881c836a54b1f9a4b55fe7d5e15edfb6ae0d8f4478491e1b",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:00:19.416Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "3e60b6730b716e97d47f94e00c379ad7812f72c343e2b0a6ac8be9d8398f23f2",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "analyticsNote": "",
       "destinations": [],
-      "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
+      "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
       "visitGaps": [],
@@ -521,7 +521,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 75 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 76 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -557,224 +557,220 @@
         }
       ],
       "earlier": {
-        "id": "20261219-16256fd174dfb295f9293c48ce44d3ad",
-        "measured": "2026-12-19T09:41:27.004Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "a3ab252f2a289e60ce1548ad68b0e433676449c572290c8183b0e6b5685a69b3",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-5e9db972dc3c07a045f420b0195d45d1",
+        "id": "20261221-5e9db972dc3c07a045f420b0195d45d1",
+        "measured": "2026-12-21T11:45:03.416Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "08bf21fcde4b25e5881c836a54b1f9a4b55fe7d5e15edfb6ae0d8f4478491e1b",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-1ae248b471c66772a2d6e32b8a708395",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/0/probes",
-            "/comparisonArms/0/phases",
-            "/comparisonArms/0/network"
+            "/comparisons"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 75 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 76 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
-          "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/1/probes",
-            "/comparisonArms/1/phases",
-            "/comparisonArms/1/network"
+            "/comparisons"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 75 of 75 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 76 of 76 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-29a0fd89b73de52df2460294610faf9b",
+      "id": "20261228-4e2691c5acf0258d6bb7fde7c381345e",
       "domain": "theguardian.com",
-      "measured": "2026-12-21T11:45:10.458Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "f68b59c60c1b6170ae6c9dbc9599e32c30b75d63f77f01097dc42ce919ebe73d",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:00:31.442Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "c94565791cfeb67554e1c7270c1647a583275a6c8af65be7edba20c07dd873f3",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "analyticsNote": "",
       "destinations": [
         {
-          "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/105"
+          "label": "Sourcepoint domain · privacy-mgmt.com",
+          "pointer": "/leadArm/network/100"
         },
         {
-          "label": "Sourcepoint domain · privacy-mgmt.com",
-          "pointer": "/leadArm/network/107"
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/101"
         },
         {
           "label": "Comscore domain · scorecardresearch.com",
-          "pointer": "/leadArm/network/124"
+          "pointer": "/leadArm/network/120"
         },
         {
           "label": "Amazon Ads domain · amazon-adsystem.com",
-          "pointer": "/leadArm/network/127"
+          "pointer": "/leadArm/network/123"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/128"
+          "pointer": "/leadArm/network/124"
         },
         {
           "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/129"
+          "pointer": "/leadArm/network/125"
         },
         {
           "label": "Permutive domain · permutive.app",
-          "pointer": "/leadArm/network/130"
+          "pointer": "/leadArm/network/126"
         },
         {
           "label": "Integral Ad Science (IAS) domain · adsafeprotected.com",
-          "pointer": "/leadArm/network/131"
+          "pointer": "/leadArm/network/127"
         },
         {
           "label": "ID5 domain · id5-sync.com",
-          "pointer": "/leadArm/network/141"
+          "pointer": "/leadArm/network/137"
         },
         {
           "label": "PubMatic domain · ads.pubmatic.com",
-          "pointer": "/leadArm/network/167"
+          "pointer": "/leadArm/network/145"
         },
         {
           "label": "Yahoo Advertising domain · analytics.yahoo.com",
-          "pointer": "/leadArm/network/168"
+          "pointer": "/leadArm/network/146"
         },
         {
           "label": "RTB House domain · creativecdn.com",
-          "pointer": "/leadArm/network/171"
+          "pointer": "/leadArm/network/149"
         },
         {
           "label": "Criteo domain · criteo.net",
-          "pointer": "/leadArm/network/172"
+          "pointer": "/leadArm/network/150"
         },
         {
           "label": "Lotame domain · crwdcntrl.net",
-          "pointer": "/leadArm/network/173"
-        },
-        {
-          "label": "Microsoft Advertising domain · adnxs.com",
-          "pointer": "/leadArm/network/183"
-        },
-        {
-          "label": "GumGum domain · gumgum.com",
-          "pointer": "/leadArm/network/204"
-        },
-        {
-          "label": "Index Exchange domain · casalemedia.com",
-          "pointer": "/leadArm/network/205"
-        },
-        {
-          "label": "Ogury domain · presage.io",
-          "pointer": "/leadArm/network/206"
-        },
-        {
-          "label": "OpenX domain · openx.net",
-          "pointer": "/leadArm/network/207"
-        },
-        {
-          "label": "Seedtag domain · seedtag.com",
-          "pointer": "/leadArm/network/210"
-        },
-        {
-          "label": "LiveRamp domain · rlcdn.com",
-          "pointer": "/leadArm/network/231"
-        },
-        {
-          "label": "Adobe Experience Cloud domain · everesttech.net",
-          "pointer": "/leadArm/network/250"
-        },
-        {
-          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
-          "pointer": "/leadArm/network/256"
-        },
-        {
-          "label": "Magnite domain · rubiconproject.com",
-          "pointer": "/leadArm/network/257"
-        },
-        {
-          "label": "Teads domain · a.teads.tv",
-          "pointer": "/leadArm/network/267"
-        },
-        {
-          "label": "Kargo domain · kargo.com",
-          "pointer": "/leadArm/network/269"
-        },
-        {
-          "label": "TripleLift domain · 3lift.com",
-          "pointer": "/leadArm/network/271"
-        },
-        {
-          "label": "The Trade Desk domain · adsrvr.org",
-          "pointer": "/leadArm/network/273"
-        },
-        {
-          "label": "Criteo domain · criteo.com",
-          "pointer": "/leadArm/network/309"
-        },
-        {
-          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
-          "pointer": "/leadArm/network/311"
-        },
-        {
-          "label": "PubMatic domain · pubmatic.com",
-          "pointer": "/leadArm/network/313"
-        },
-        {
-          "label": "RTB House domain · rtbhouse.com",
-          "pointer": "/leadArm/network/322"
-        },
-        {
-          "label": "LinkedIn domain · px.ads.linkedin.com",
-          "pointer": "/leadArm/network/328"
+          "pointer": "/leadArm/network/151"
         },
         {
           "label": "DoubleVerify domain · doubleverify.com",
-          "pointer": "/leadArm/network/354"
+          "pointer": "/leadArm/network/162"
         },
         {
-          "label": "Google ad traffic quality domain · adtrafficquality.google",
-          "pointer": "/leadArm/network/355"
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/166"
         },
         {
-          "label": "Google Ads / DoubleClick domain · 2mdn.net",
-          "pointer": "/leadArm/network/357"
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/175"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/186"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/187"
+        },
+        {
+          "label": "Ogury domain · presage.io",
+          "pointer": "/leadArm/network/188"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/192"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/220"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/256"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/257"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · everesttech.net",
+          "pointer": "/leadArm/network/266"
+        },
+        {
+          "label": "Kargo domain · kargo.com",
+          "pointer": "/leadArm/network/274"
+        },
+        {
+          "label": "Teads domain · a.teads.tv",
+          "pointer": "/leadArm/network/276"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/279"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/280"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/288"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/306"
+        },
+        {
+          "label": "Criteo domain · criteo.com",
+          "pointer": "/leadArm/network/307"
+        },
+        {
+          "label": "Sovrn domain · lijit.com",
+          "pointer": "/leadArm/network/323"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/331"
+        },
+        {
+          "label": "RTB House domain · rtbhouse.com",
+          "pointer": "/leadArm/network/338"
         },
         {
           "label": "Criteo domain · gum.criteo.com",
-          "pointer": "/leadArm/network/398"
+          "pointer": "/leadArm/network/350"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/374"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/552"
         },
         {
           "label": "Index Exchange domain · indexww.com",
-          "pointer": "/leadArm/network/541"
+          "pointer": "/leadArm/network/566"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · demdex.net",
+          "pointer": "/leadArm/network/570"
         },
         {
           "label": "LiveIntent domain · liadm.com",
-          "pointer": "/leadArm/network/555"
+          "pointer": "/leadArm/network/578"
         },
         {
           "label": "Cloudflare Web Analytics domain · cloudflareinsights.com",
-          "pointer": "/leadArm/network/559"
+          "pointer": "/leadArm/network/584"
         }
       ],
-      "summary": "Same-site count unknown. 341 third-party requests were classified as tracking.",
+      "summary": "0 same-site requests matched analytics or ad patterns. 366 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
       "visitGaps": [],
@@ -783,23 +779,23 @@
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "112 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "118 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
             "/leadArm/probes/network",
             "/leadArm/network/1",
             "/leadArm/network/9",
-            "/leadArm/network/31",
-            "/leadArm/network/105",
-            "/leadArm/network/107"
+            "/leadArm/network/16",
+            "/leadArm/network/100",
+            "/leadArm/network/101"
           ],
           "exampleRequests": [
             1,
             9,
-            31,
-            105,
-            107
+            16,
+            100,
+            101
           ],
           "examples": [
             {
@@ -811,16 +807,16 @@
               "fact": "Outside host · see original · Request 10 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/31",
-              "fact": "Outside host · see original · Request 32 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/16",
+              "fact": "Outside host · see original · Request 17 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/105",
-              "fact": "Google services domain · google.com · Request 106 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/100",
+              "fact": "Sourcepoint domain · privacy-mgmt.com · Request 101 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/107",
-              "fact": "Sourcepoint domain · privacy-mgmt.com · Request 108 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/101",
+              "fact": "Google services domain · google.com · Request 102 · initial load · HTTP 200"
             }
           ]
         },
@@ -839,7 +835,7 @@
         {
           "topic": "storage",
           "question": "Which cookies had an explicit expiry?",
-          "answer": "120 cookies with an explicit expiry. 100 third-party cookies in that group.",
+          "answer": "140 cookies with an explicit expiry. 120 third-party cookies in that group.",
           "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
@@ -864,7 +860,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 598 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 642 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -877,7 +873,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "2 recorded signal groups.",
+          "answer": "At least 2 recorded signal groups.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -909,59 +905,47 @@
         }
       ],
       "earlier": {
-        "id": "20261219-7e37d1639a67ac390aa23a375ddcc311",
-        "measured": "2026-12-19T09:41:36.207Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "c72a50bc2c061264b20761e926a7b419051417fe353c3fafca1b641720883cd3",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-29a0fd89b73de52df2460294610faf9b",
+        "id": "20261221-29a0fd89b73de52df2460294610faf9b",
+        "measured": "2026-12-21T11:45:10.458Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "f68b59c60c1b6170ae6c9dbc9599e32c30b75d63f77f01097dc42ce919ebe73d",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-4e2691c5acf0258d6bb7fde7c381345e",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/0/probes",
-            "/comparisonArms/0/phases",
-            "/comparisonArms/0/network"
+            "/comparisons"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 266 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 277 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
-          "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. Visit 1 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/1/probes",
-            "/comparisonArms/1/phases",
-            "/comparisonArms/1/network"
+            "/comparisons"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 304 of 313 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 332 of 338 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-2761adf35fc7f062a7eb6aadf1593a4c",
+      "id": "20261228-2a5055b4fc08bd05edcffd91ab774d3f",
       "domain": "bbc.com",
-      "measured": "2026-12-21T11:45:17.736Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "4bb6c8e4baebc1f38267abc28f279e94c405e6be07fb984c0f54278d67e2e2a2",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:00:41.841Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "db034f6a8edd63573b0c144a191ccdaa22901512748752aaaeb6222bf11e4220",
+      "revision": null,
       "events": [],
       "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
@@ -999,50 +983,50 @@
         },
         {
           "label": "Cloudflare CDN domain · cdnjs.cloudflare.com",
-          "pointer": "/leadArm/network/140"
+          "pointer": "/leadArm/network/139"
         },
         {
           "label": "Amazon Ads domain · amazon-adsystem.com",
-          "pointer": "/leadArm/network/161"
+          "pointer": "/leadArm/network/184"
         },
         {
           "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/163"
+          "pointer": "/leadArm/network/186"
         },
         {
           "label": "Permutive domain · permutive.app",
-          "pointer": "/leadArm/network/165"
+          "pointer": "/leadArm/network/188"
         },
         {
           "label": "DoubleVerify domain · doubleverify.com",
-          "pointer": "/leadArm/network/166"
+          "pointer": "/leadArm/network/189"
         },
         {
           "label": "Nielsen domain · imrworldwide.com",
-          "pointer": "/leadArm/network/174"
+          "pointer": "/leadArm/network/198"
         },
         {
           "label": "Comscore domain · scorecardresearch.com",
-          "pointer": "/leadArm/network/175"
+          "pointer": "/leadArm/network/199"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/178"
+          "pointer": "/leadArm/network/201"
         },
         {
           "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/179"
+          "pointer": "/leadArm/network/202"
         },
         {
           "label": "Microsoft Advertising domain · adnxs.com",
-          "pointer": "/leadArm/network/197"
+          "pointer": "/leadArm/network/221"
         },
         {
           "label": "ID5 domain · id5-sync.com",
-          "pointer": "/leadArm/network/198"
+          "pointer": "/leadArm/network/222"
         }
       ],
-      "summary": "Same-site count unknown. At least 84 third-party requests were classified as tracking.",
+      "summary": "Same-site count unknown. At least 93 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "complete",
       "visitGaps": [
@@ -1053,7 +1037,7 @@
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "At least 51 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "At least 52 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
@@ -1062,14 +1046,14 @@
             "/leadArm/network/2",
             "/leadArm/network/4",
             "/leadArm/network/5",
-            "/leadArm/network/69"
+            "/leadArm/network/70"
           ],
           "exampleRequests": [
             1,
             2,
             4,
             5,
-            69
+            70
           ],
           "examples": [
             {
@@ -1089,8 +1073,8 @@
               "fact": "Outside host · see original · Request 6 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/69",
-              "fact": "Outside host · see original · Request 70 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/70",
+              "fact": "Outside host · see original · Request 71 · initial load · HTTP 200"
             }
           ]
         },
@@ -1134,7 +1118,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 290 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 326 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -1179,14 +1163,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-288d3c6905aa34c76cc717c3a49e0a2f",
-        "measured": "2026-12-19T09:41:46.363Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "1589a6e81c0cb3b8a4d25103a3fe1fd0b226acbcac017d22bf0ae136e7496cd4",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-2761adf35fc7f062a7eb6aadf1593a4c",
+        "id": "20261221-2761adf35fc7f062a7eb6aadf1593a4c",
+        "measured": "2026-12-21T11:45:17.736Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "4bb6c8e4baebc1f38267abc28f279e94c405e6be07fb984c0f54278d67e2e2a2",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-2a5055b4fc08bd05edcffd91ab774d3f",
         "comparable": false,
-        "reason": "Insufficient evidence because a requested scroll check did not finish. Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Insufficient evidence because a requested scroll check did not finish. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -1204,7 +1188,7 @@
             "/comparisonArms/0/phases",
             "/comparisonArms/0/network"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 198 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 208 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1221,17 +1205,1078 @@
             "/comparisonArms/1/phases",
             "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 238 of 239 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 273 of 275 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-678b9ef348ca1c453d314b52c6fb1d94",
+      "id": "20261228-bccc78b5df76c3f34148497e666bda20",
+      "domain": "npr.org",
+      "measured": "2026-12-28T13:01:00.954Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "c9a7806408e66ff9f9e34bb90c619cd46a6f3b26906e39653773e8f075c915f3",
+      "revision": null,
+      "events": [],
+      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "destinations": [
+        {
+          "label": "OneTrust domain · cookielaw.org",
+          "pointer": "/leadArm/network/1"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · js.stripe.com",
+          "pointer": "/leadArm/network/7"
+        },
+        {
+          "label": "OneTrust domain · onetrust.com",
+          "pointer": "/leadArm/network/16"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/17"
+        },
+        {
+          "label": "Piano / AT Internet domain · piano.io",
+          "pointer": "/leadArm/network/18"
+        },
+        {
+          "label": "Akamai mPulse domain · go-mpulse.net",
+          "pointer": "/leadArm/network/19"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/59"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/61"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/107"
+        },
+        {
+          "label": "Criteo domain · gum.criteo.com",
+          "pointer": "/leadArm/network/136"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/137"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/138"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/139"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/147"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/148"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/150"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/157"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/158"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/181"
+        },
+        {
+          "label": "Adform domain · adform.net",
+          "pointer": "/leadArm/network/198"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/205"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/206"
+        },
+        {
+          "label": "RTB House domain · creativecdn.com",
+          "pointer": "/leadArm/network/226"
+        },
+        {
+          "label": "Criteo domain · criteo.net",
+          "pointer": "/leadArm/network/228"
+        },
+        {
+          "label": "Yahoo Advertising domain · analytics.yahoo.com",
+          "pointer": "/leadArm/network/229"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/235"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/245"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/248"
+        },
+        {
+          "label": "Improve Digital domain · 360yield.com",
+          "pointer": "/leadArm/network/250"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/286"
+        },
+        {
+          "label": "Sovrn domain · lijit.com",
+          "pointer": "/leadArm/network/293"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · sascdn.com",
+          "pointer": "/leadArm/network/310"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/320"
+        },
+        {
+          "label": "RTB House domain · rtbhouse.com",
+          "pointer": "/leadArm/network/322"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/339"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · m.stripe.network",
+          "pointer": "/leadArm/network/341"
+        },
+        {
+          "label": "Permutive domain · permutive.app",
+          "pointer": "/leadArm/network/346"
+        },
+        {
+          "label": "Google reCAPTCHA domain · recaptcha.net",
+          "pointer": "/leadArm/network/350"
+        },
+        {
+          "label": "Datadog RUM domain · datadoghq-browser-agent.com",
+          "pointer": "/leadArm/network/351"
+        },
+        {
+          "label": "Nielsen domain · imrworldwide.com",
+          "pointer": "/leadArm/network/380"
+        },
+        {
+          "label": "Google Fonts / Static domain · gstatic.com",
+          "pointer": "/leadArm/network/390"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · imasdk.googleapis.com",
+          "pointer": "/leadArm/network/393"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/406"
+        },
+        {
+          "label": "Comscore domain · scorecardresearch.com",
+          "pointer": "/leadArm/network/423"
+        },
+        {
+          "label": "Chartbeat domain · chartbeat.com",
+          "pointer": "/leadArm/network/424"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.gstatic.com",
+          "pointer": "/leadArm/network/429"
+        },
+        {
+          "label": "Google Analytics domain · analytics.google.com",
+          "pointer": "/leadArm/network/437"
+        },
+        {
+          "label": "Chartbeat domain · chartbeat.net",
+          "pointer": "/leadArm/network/444"
+        },
+        {
+          "label": "Piano / AT Internet domain · tinypass.com",
+          "pointer": "/leadArm/network/562"
+        }
+      ],
+      "summary": "Same-site count unknown. At least 350 third-party requests were classified as tracking.",
+      "networkTotalsComplete": false,
+      "networkStatus": "partial",
+      "visitGaps": [],
+      "coverageNote": "Network capture was partial because an isolated frame ran separately and some of its traffic may be missing. Other requests may have been missed.",
+      "questions": [
+        {
+          "topic": "destinations",
+          "question": "Which outside hosts had successful responses?",
+          "answer": "At least 125 third-party hosts with a 2xx response in the recorded rows.",
+          "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
+          "evidence": [
+            "/leadArm/network",
+            "/leadArm/probes/network",
+            "/leadArm/network/1",
+            "/leadArm/network/4",
+            "/leadArm/network/7",
+            "/leadArm/network/16",
+            "/leadArm/network/17"
+          ],
+          "exampleRequests": [
+            1,
+            4,
+            7,
+            16,
+            17
+          ],
+          "examples": [
+            {
+              "pointer": "/leadArm/network/1",
+              "fact": "OneTrust domain · cookielaw.org · Request 2 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/4",
+              "fact": "Outside host · see original · Request 5 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/7",
+              "fact": "Stripe Fraud / Radar domain · js.stripe.com · Request 8 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/16",
+              "fact": "OneTrust domain · onetrust.com · Request 17 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/17",
+              "fact": "Shared Google tag host · googletagmanager.com · Request 18 · initial load · HTTP 200"
+            }
+          ]
+        },
+        {
+          "topic": "consent",
+          "question": "What did the consent check establish?",
+          "answer": "The scanner requested no consent choice.",
+          "limit": "To test persistence, confirm the saved choice and open a new document in the same profile.",
+          "evidence": [
+            "/leadArm/consent",
+            "/leadArm/probes/consent"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "storage",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "168 cookies with an explicit expiry. 122 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
+          "evidence": [
+            "/leadArm/cookies",
+            "/leadArm/probes/cookies"
+          ],
+          "exampleRequests": [],
+          "examples": [
+            {
+              "pointer": "/leadArm/cookies/7",
+              "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
+            },
+            {
+              "pointer": "/leadArm/cookies/166",
+              "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
+            },
+            {
+              "pointer": "/leadArm/cookies/167",
+              "fact": "_ga · first-party · about 400 days remaining in the browser"
+            },
+            {
+              "pointer": "/leadArm/cookies/168",
+              "fact": "_gid · first-party · about 1 days remaining in the browser"
+            }
+          ]
+        },
+        {
+          "topic": "typing",
+          "question": "Did a test value appear before submission?",
+          "answer": "Typing was disabled.",
+          "limit": "The check covers selected values, formats and observation windows. An outgoing match cannot establish receipt.",
+          "evidence": [
+            "/leadArm/keystrokes",
+            "/leadArm/probes/keystrokes",
+            "/leadArm/probes/websockets"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "signals",
+          "question": "Was Global Privacy Control visible?",
+          "answer": "Sec-GPC was set to 1 on 0 of 570 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "limit": "A signal seen in the browser cannot show how a server interpreted it.",
+          "evidence": [
+            "/leadArm/conditions",
+            "/leadArm/network",
+            "/leadArm/gpcPageReadback"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "api",
+          "question": "Which browser features were queried?",
+          "answer": "At least 6 recorded signal groups.",
+          "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
+          "evidence": [
+            "/leadArm/fingerprinting",
+            "/leadArm/probes/fingerprinting"
+          ],
+          "exampleRequests": [],
+          "examples": [
+            {
+              "pointer": "/leadArm/fingerprinting/0",
+              "fact": "Canvas"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/1",
+              "fact": "Font checks on canvas"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/2",
+              "fact": "Audio"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/3",
+              "fact": "Detailed browser and device hints"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/4",
+              "fact": "Page change monitoring"
+            }
+          ]
+        },
+        {
+          "topic": "alias",
+          "question": "Did a site hostname point to another domain?",
+          "answer": "The alias count is unknown.",
+          "limit": "Alias checks cover supported DNS records. A shared service or DNS alias alone cannot establish tracking.",
+          "evidence": [
+            "/leadArm/cnameCloaks",
+            "/leadArm/probes/cname"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        }
+      ],
+      "earlier": null,
+      "comparisons": [
+        {
+          "condition": "Simulated blocking",
+          "supported": false,
+          "answer": "Comparison withheld because incomplete capture.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/0/beacons",
+            "/comparisons",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/0/probes",
+            "/comparisonArms/0/phases",
+            "/comparisonArms/0/network"
+          ],
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 253 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+        },
+        {
+          "condition": "GPC",
+          "supported": false,
+          "answer": "Comparison withheld because incomplete capture.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/1/beacons",
+            "/comparisons",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/1/probes",
+            "/comparisonArms/1/phases",
+            "/comparisonArms/1/network"
+          ],
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 771 of 773 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+        }
+      ]
+    },
+    {
+      "id": "20261228-c2365eeaf140ff79264b6db53c057ff7",
+      "domain": "webmd.com",
+      "measured": "2026-12-28T13:01:18.393Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "55a1f207bc884ab99058116cef5598835970ded807e00e6018247201dd6c511c",
+      "revision": null,
+      "events": [],
+      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "destinations": [
+        {
+          "label": "OneTrust domain · cookielaw.org",
+          "pointer": "/leadArm/network/1"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/4"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/5"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · adobedtm.com",
+          "pointer": "/leadArm/network/14"
+        },
+        {
+          "label": "OneTrust domain · onetrust.com",
+          "pointer": "/leadArm/network/52"
+        },
+        {
+          "label": "Google Fonts / Static domain · gstatic.com",
+          "pointer": "/leadArm/network/61"
+        },
+        {
+          "label": "Amazon CloudFront domain · cloudfront.net",
+          "pointer": "/leadArm/network/63"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/64"
+        },
+        {
+          "label": "DoubleVerify domain · doubleverify.com",
+          "pointer": "/leadArm/network/65"
+        },
+        {
+          "label": "Neustar / TransUnion domain · agkn.com",
+          "pointer": "/leadArm/network/66"
+        },
+        {
+          "label": "Media.net domain · media.net",
+          "pointer": "/leadArm/network/67"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/68"
+        },
+        {
+          "label": "TrustArc domain · trustarc.com",
+          "pointer": "/leadArm/network/78"
+        },
+        {
+          "label": "TrustArc domain · truste.com",
+          "pointer": "/leadArm/network/79"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/119"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/121"
+        },
+        {
+          "label": "Ogury domain · presage.io",
+          "pointer": "/leadArm/network/122"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/124"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/126"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/127"
+        },
+        {
+          "label": "Yieldmo domain · yieldmo.com",
+          "pointer": "/leadArm/network/128"
+        },
+        {
+          "label": "Kargo domain · kargo.com",
+          "pointer": "/leadArm/network/129"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.gstatic.com",
+          "pointer": "/leadArm/network/135"
+        },
+        {
+          "label": "Adform domain · adform.net",
+          "pointer": "/leadArm/network/163"
+        },
+        {
+          "label": "Media.net domain · contextual.media.net",
+          "pointer": "/leadArm/network/173"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/188"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/214"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/218"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · everesttech.net",
+          "pointer": "/leadArm/network/221"
+        },
+        {
+          "label": "LiveIntent domain · liadm.com",
+          "pointer": "/leadArm/network/233"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/249"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/261"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/268"
+        },
+        {
+          "label": "Improve Digital domain · 360yield.com",
+          "pointer": "/leadArm/network/278"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/312"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · sascdn.com",
+          "pointer": "/leadArm/network/337"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/343"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/344"
+        },
+        {
+          "label": "Epsilon / Conversant domain · dotomi.com",
+          "pointer": "/leadArm/network/450"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/452"
+        },
+        {
+          "label": "Google Analytics domain · analytics.google.com",
+          "pointer": "/leadArm/network/503"
+        },
+        {
+          "label": "Yahoo Advertising domain · sp.analytics.yahoo.com",
+          "pointer": "/leadArm/network/537"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/551"
+        }
+      ],
+      "summary": "At least 1 same-site request matched analytics or ad patterns. A matching request received a 2xx response. 449 third-party requests were classified as tracking.",
+      "networkTotalsComplete": true,
+      "networkStatus": "complete",
+      "visitGaps": [],
+      "coverageNote": "",
+      "questions": [
+        {
+          "topic": "destinations",
+          "question": "Which outside hosts had successful responses?",
+          "answer": "113 third-party hosts with a 2xx response in the recorded rows.",
+          "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
+          "evidence": [
+            "/leadArm/network",
+            "/leadArm/probes/network",
+            "/leadArm/network/1",
+            "/leadArm/network/2",
+            "/leadArm/network/4",
+            "/leadArm/network/5",
+            "/leadArm/network/14"
+          ],
+          "exampleRequests": [
+            1,
+            2,
+            4,
+            5,
+            14
+          ],
+          "examples": [
+            {
+              "pointer": "/leadArm/network/1",
+              "fact": "OneTrust domain · cookielaw.org · Request 2 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/2",
+              "fact": "Outside host · see original · Request 3 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/4",
+              "fact": "Google Ads / DoubleClick domain · doubleclick.net · Request 5 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/5",
+              "fact": "Google services domain · google.com · Request 6 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/14",
+              "fact": "Adobe Experience Cloud domain · adobedtm.com · Request 15 · initial load · HTTP 200"
+            }
+          ]
+        },
+        {
+          "topic": "consent",
+          "question": "What did the consent check establish?",
+          "answer": "The scanner requested no consent choice.",
+          "limit": "To test persistence, confirm the saved choice and open a new document in the same profile.",
+          "evidence": [
+            "/leadArm/consent",
+            "/leadArm/probes/consent"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "storage",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "147 cookies with an explicit expiry. 126 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
+          "evidence": [
+            "/leadArm/cookies",
+            "/leadArm/probes/cookies"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "typing",
+          "question": "Did a test value appear before submission?",
+          "answer": "Typing was disabled.",
+          "limit": "The check covers selected values, formats and observation windows. An outgoing match cannot establish receipt.",
+          "evidence": [
+            "/leadArm/keystrokes",
+            "/leadArm/probes/keystrokes",
+            "/leadArm/probes/websockets"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "signals",
+          "question": "Was Global Privacy Control visible?",
+          "answer": "Sec-GPC was set to 1 on 0 of 561 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "limit": "A signal seen in the browser cannot show how a server interpreted it.",
+          "evidence": [
+            "/leadArm/conditions",
+            "/leadArm/network",
+            "/leadArm/gpcPageReadback"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "api",
+          "question": "Which browser features were queried?",
+          "answer": "At least 2 recorded signal groups.",
+          "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
+          "evidence": [
+            "/leadArm/fingerprinting",
+            "/leadArm/probes/fingerprinting"
+          ],
+          "exampleRequests": [],
+          "examples": [
+            {
+              "pointer": "/leadArm/fingerprinting/0",
+              "fact": "Detailed browser and device hints"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/1",
+              "fact": "Cookie assignments by page scripts"
+            }
+          ]
+        },
+        {
+          "topic": "alias",
+          "question": "Did a site hostname point to another domain?",
+          "answer": "2 recorded DNS alias findings.",
+          "limit": "Alias checks cover supported DNS records. A shared service or DNS alias alone cannot establish tracking.",
+          "evidence": [
+            "/leadArm/cnameCloaks",
+            "/leadArm/probes/cname"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        }
+      ],
+      "earlier": null,
+      "comparisons": [
+        {
+          "condition": "Simulated blocking",
+          "supported": false,
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. A same-site analytics request and its 2xx response were recorded in both visits. This cannot establish complete totals or equality.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/0/beacons",
+            "/comparisons",
+            "/leadArm/beacons/0",
+            "/leadArm/network/87",
+            "/comparisonArms/0/beacons/0",
+            "/comparisonArms/0/network/88",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/0/probes",
+            "/comparisonArms/0/phases",
+            "/comparisonArms/0/network"
+          ],
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 127 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+        },
+        {
+          "condition": "GPC",
+          "supported": false,
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. A same-site analytics request and its 2xx response were recorded in both visits. This cannot establish complete totals or equality.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/1/beacons",
+            "/comparisons",
+            "/leadArm/beacons/0",
+            "/leadArm/network/87",
+            "/comparisonArms/1/beacons/0",
+            "/comparisonArms/1/network/88",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/1/probes",
+            "/comparisonArms/1/phases",
+            "/comparisonArms/1/network"
+          ],
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 403 of 405 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+        }
+      ]
+    },
+    {
+      "id": "20261228-e3f03413919846b4396375283a6c4f00",
+      "domain": "healthline.com",
+      "measured": "2026-12-28T13:01:28.763Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "0439c1115d5f7a9a71284503257adf6691da6e304f2afdc5b79e2b1c57fd330d",
+      "revision": null,
+      "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "OneTrust domain · cookielaw.org",
+          "pointer": "/leadArm/network/60"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/83"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/85"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/92"
+        },
+        {
+          "label": "OneTrust domain · onetrust.com",
+          "pointer": "/leadArm/network/112"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/156"
+        },
+        {
+          "label": "YouTube domain · youtube.com",
+          "pointer": "/leadArm/network/202"
+        },
+        {
+          "label": "DoubleVerify domain · doubleverify.com",
+          "pointer": "/leadArm/network/203"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · imasdk.googleapis.com",
+          "pointer": "/leadArm/network/222"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/228"
+        },
+        {
+          "label": "Google Analytics domain · analytics.google.com",
+          "pointer": "/leadArm/network/230"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/252"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/253"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/261"
+        },
+        {
+          "label": "LiveIntent domain · liadm.com",
+          "pointer": "/leadArm/network/263"
+        },
+        {
+          "label": "Index Exchange domain · indexww.com",
+          "pointer": "/leadArm/network/271"
+        },
+        {
+          "label": "Yahoo Advertising domain · analytics.yahoo.com",
+          "pointer": "/leadArm/network/276"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/279"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/280"
+        },
+        {
+          "label": "jsDelivr domain · cdn.jsdelivr.net",
+          "pointer": "/leadArm/network/285"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/300"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/328"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/331"
+        }
+      ],
+      "summary": "At least 1 same-site request matched analytics or ad patterns. A matching request received a 2xx response. 185 third-party requests were classified as tracking.",
+      "networkTotalsComplete": true,
+      "networkStatus": "complete",
+      "visitGaps": [],
+      "coverageNote": "",
+      "questions": [
+        {
+          "topic": "destinations",
+          "question": "Which outside hosts had successful responses?",
+          "answer": "83 third-party hosts with a 2xx response in the recorded rows.",
+          "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
+          "evidence": [
+            "/leadArm/network",
+            "/leadArm/probes/network",
+            "/leadArm/network/60",
+            "/leadArm/network/65",
+            "/leadArm/network/82",
+            "/leadArm/network/83",
+            "/leadArm/network/85"
+          ],
+          "exampleRequests": [
+            60,
+            65,
+            82,
+            83,
+            85
+          ],
+          "examples": [
+            {
+              "pointer": "/leadArm/network/60",
+              "fact": "OneTrust domain · cookielaw.org · Request 61 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/65",
+              "fact": "Outside host · see original · Request 66 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/82",
+              "fact": "Outside host · see original · Request 83 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/83",
+              "fact": "Google Ads / DoubleClick domain · doubleclick.net · Request 84 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/85",
+              "fact": "Amazon Ads domain · amazon-adsystem.com · Request 86 · initial load · HTTP 200"
+            }
+          ]
+        },
+        {
+          "topic": "consent",
+          "question": "What did the consent check establish?",
+          "answer": "The scanner requested no consent choice.",
+          "limit": "To test persistence, confirm the saved choice and open a new document in the same profile.",
+          "evidence": [
+            "/leadArm/consent",
+            "/leadArm/probes/consent"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "storage",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "66 cookies with an explicit expiry. 27 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
+          "evidence": [
+            "/leadArm/cookies",
+            "/leadArm/probes/cookies"
+          ],
+          "exampleRequests": [],
+          "examples": [
+            {
+              "pointer": "/leadArm/cookies/27",
+              "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
+            },
+            {
+              "pointer": "/leadArm/cookies/28",
+              "fact": "_ga · first-party · about 400 days remaining in the browser"
+            }
+          ]
+        },
+        {
+          "topic": "typing",
+          "question": "Did a test value appear before submission?",
+          "answer": "Typing was disabled.",
+          "limit": "The check covers selected values, formats and observation windows. An outgoing match cannot establish receipt.",
+          "evidence": [
+            "/leadArm/keystrokes",
+            "/leadArm/probes/keystrokes",
+            "/leadArm/probes/websockets"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "signals",
+          "question": "Was Global Privacy Control visible?",
+          "answer": "Sec-GPC was set to 1 on 0 of 359 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "limit": "A signal seen in the browser cannot show how a server interpreted it.",
+          "evidence": [
+            "/leadArm/conditions",
+            "/leadArm/network",
+            "/leadArm/gpcPageReadback"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        },
+        {
+          "topic": "api",
+          "question": "Which browser features were queried?",
+          "answer": "At least 2 recorded signal groups.",
+          "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
+          "evidence": [
+            "/leadArm/fingerprinting",
+            "/leadArm/probes/fingerprinting"
+          ],
+          "exampleRequests": [],
+          "examples": [
+            {
+              "pointer": "/leadArm/fingerprinting/0",
+              "fact": "Detailed browser and device hints"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/1",
+              "fact": "Cookie assignments by page scripts"
+            }
+          ]
+        },
+        {
+          "topic": "alias",
+          "question": "Did a site hostname point to another domain?",
+          "answer": "0 recorded DNS alias findings.",
+          "limit": "Alias checks cover supported DNS records. A shared service or DNS alias alone cannot establish tracking.",
+          "evidence": [
+            "/leadArm/cnameCloaks",
+            "/leadArm/probes/cname"
+          ],
+          "exampleRequests": [],
+          "examples": []
+        }
+      ],
+      "earlier": null,
+      "comparisons": [
+        {
+          "condition": "Simulated blocking",
+          "supported": false,
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. A same-site analytics request and its 2xx response were recorded in visit 1. Visit 1 had incomplete request body inspection. This cannot establish complete totals or equality.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/0/beacons",
+            "/comparisons",
+            "/leadArm/beacons/1",
+            "/leadArm/network/219",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/0/probes",
+            "/comparisonArms/0/phases",
+            "/comparisonArms/0/network"
+          ],
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 224 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+        },
+        {
+          "condition": "GPC",
+          "supported": false,
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. A same-site analytics request and its 2xx response were recorded in both visits. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection. This cannot establish complete totals or equality.",
+          "evidence": [
+            "/leadArm/beacons",
+            "/comparisonArms/1/beacons",
+            "/comparisons",
+            "/leadArm/beacons/1",
+            "/leadArm/network/219",
+            "/comparisonArms/1/beacons/1",
+            "/comparisonArms/1/network/194",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/1/probes",
+            "/comparisonArms/1/phases",
+            "/comparisonArms/1/network"
+          ],
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 310 of 336 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+        }
+      ]
+    },
+    {
+      "id": "20261228-82bf2d844f37e3a5d1cb2aa83e4b5b5a",
       "domain": "clevelandclinic.org",
-      "measured": "2026-12-21T11:46:02.131Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "6a339b67f37014275133bcbbae0c0f0ddf7edcbab73f557180445caa06286290",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:01:36.854Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "03a3b22805b7aab28afea2c50775482741eed74f9512ff8f7b1f9dab135556bd",
+      "revision": null,
       "events": [],
       "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
@@ -1252,7 +2297,7 @@
           "pointer": "/leadArm/network/55"
         }
       ],
-      "summary": "Same-site count unknown. At least 10 third-party requests were classified as tracking.",
+      "summary": "Same-site count unknown. At least 11 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
       "visitGaps": [],
@@ -1261,7 +2306,7 @@
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "At least 6 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "At least 7 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
@@ -1342,7 +2387,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 57 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 58 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -1387,14 +2432,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-a02e1266b06eb5c8849629c579512f9f",
-        "measured": "2026-12-19T09:42:46.761Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "e30f8fa73829c5ae6fc8c585371491809df1f6a5c3191bf940050b6de878a968",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-678b9ef348ca1c453d314b52c6fb1d94",
+        "id": "20261221-678b9ef348ca1c453d314b52c6fb1d94",
+        "measured": "2026-12-21T11:46:02.131Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "6a339b67f37014275133bcbbae0c0f0ddf7edcbab73f557180445caa06286290",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-82bf2d844f37e3a5d1cb2aa83e4b5b5a",
         "comparable": false,
-        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Insufficient evidence because the proxy interrupted the current visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Insufficient evidence because the proxy interrupted the current visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -1429,17 +2474,17 @@
             "/comparisonArms/1/phases",
             "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 57 of 57 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 59 of 59 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-c98e7f4eceec1dc83b523910b5beca53",
+      "id": "20261228-74c03ff92834563e898e40a20d3fdb26",
       "domain": "cdc.gov",
-      "measured": "2026-12-21T11:46:08.665Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "3329f793fe012e8cdcaba80039541c309cbaf9d86051d3f9dd923a3b649ddefc",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:01:46.757Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "a5e9c39f8435272435ca24a928d9be00f9b59308ba08fa90cd8992669d52bc6c",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [
@@ -1556,7 +2601,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "2 recorded signal groups.",
+          "answer": "At least 2 recorded signal groups.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -1588,14 +2633,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-48409f498a79a5c9b2f1eb91688c86cc",
-        "measured": "2026-12-19T09:42:54.267Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "7465eb15ef8398ffe935f303ee4dc96b95e02629357a93f110c546864fa82964",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-c98e7f4eceec1dc83b523910b5beca53",
+        "id": "20261221-c98e7f4eceec1dc83b523910b5beca53",
+        "measured": "2026-12-21T11:46:08.665Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "3329f793fe012e8cdcaba80039541c309cbaf9d86051d3f9dd923a3b649ddefc",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-74c03ff92834563e898e40a20d3fdb26",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -1623,95 +2668,79 @@
       ]
     },
     {
-      "id": "20261221-7bf2fc09e628f7d814be05f31957db72",
+      "id": "20261228-e3727dc21bcf73fd7c1a92bf1914ea87",
       "domain": "nasa.gov",
-      "measured": "2026-12-21T11:46:15.312Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "b4d3f5449d4487fad022c77adb15bcae733c3654d3c7e97b263e59f718fa3517",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:01:55.486Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "a27da21bb46ddff9966b455277556a33da5b42e551fb3dbe6a1953af04c81891",
+      "revision": null,
       "events": [],
-      "analyticsNote": "",
+      "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/13"
+          "pointer": "/leadArm/network/12"
         },
         {
           "label": "Parse.ly domain · parsely.com",
-          "pointer": "/leadArm/network/50"
+          "pointer": "/leadArm/network/49"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/60"
-        },
-        {
-          "label": "YouTube domain · youtube.com",
-          "pointer": "/leadArm/network/63"
-        },
-        {
-          "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/85"
+          "pointer": "/leadArm/network/59"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/92"
-        },
-        {
-          "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/100"
-        },
-        {
-          "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/104"
+          "pointer": "/leadArm/network/86"
         }
       ],
-      "summary": "0 same-site requests matched analytics or ad patterns. 14 third-party requests were classified as tracking.",
-      "networkTotalsComplete": true,
-      "networkStatus": "complete",
+      "summary": "Same-site count unknown. At least 11 third-party requests were classified as tracking.",
+      "networkTotalsComplete": false,
+      "networkStatus": "partial",
       "visitGaps": [],
-      "coverageNote": "",
+      "coverageNote": "Network capture was partial because the network proxy reached its capture limit. Other requests may have been missed.",
       "questions": [
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "12 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "At least 6 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
             "/leadArm/probes/network",
-            "/leadArm/network/13",
-            "/leadArm/network/50",
-            "/leadArm/network/60",
-            "/leadArm/network/63",
-            "/leadArm/network/79"
+            "/leadArm/network/12",
+            "/leadArm/network/49",
+            "/leadArm/network/59",
+            "/leadArm/network/81",
+            "/leadArm/network/82"
           ],
           "exampleRequests": [
-            13,
-            50,
-            60,
-            63,
-            79
+            12,
+            49,
+            59,
+            81,
+            82
           ],
           "examples": [
             {
-              "pointer": "/leadArm/network/13",
-              "fact": "dap.digitalgov.gov · Request 14 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/12",
+              "fact": "dap.digitalgov.gov · Request 13 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/50",
-              "fact": "Parse.ly domain · parsely.com · Request 51 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/49",
+              "fact": "Parse.ly domain · parsely.com · Request 50 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/60",
-              "fact": "Shared Google tag host · googletagmanager.com · Request 61 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/59",
+              "fact": "Shared Google tag host · googletagmanager.com · Request 60 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/63",
-              "fact": "YouTube domain · youtube.com · Request 64 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/81",
+              "fact": "Parse.ly domain · parsely.com · Request 82 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/79",
-              "fact": "Parse.ly domain · parsely.com · Request 80 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/82",
+              "fact": "Parse.ly domain · parsely.com · Request 83 · initial load · HTTP 200"
             }
           ]
         },
@@ -1730,7 +2759,7 @@
         {
           "topic": "storage",
           "question": "Which cookies had an explicit expiry?",
-          "answer": "9 cookies with an explicit expiry. 4 third-party cookies in that group.",
+          "answer": "5 cookies with an explicit expiry. 0 third-party cookies in that group.",
           "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
@@ -1739,15 +2768,15 @@
           "exampleRequests": [],
           "examples": [
             {
-              "pointer": "/leadArm/cookies/7",
+              "pointer": "/leadArm/cookies/3",
               "fact": "_ga · first-party · about 400 days remaining in the browser"
             },
             {
-              "pointer": "/leadArm/cookies/8",
+              "pointer": "/leadArm/cookies/4",
               "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
             },
             {
-              "pointer": "/leadArm/cookies/9",
+              "pointer": "/leadArm/cookies/5",
               "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
             }
           ]
@@ -1768,7 +2797,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 129 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 107 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -1781,7 +2810,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "3 recorded signal groups.",
+          "answer": "2 recorded signal groups.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -1791,14 +2820,10 @@
           "examples": [
             {
               "pointer": "/leadArm/fingerprinting/0",
-              "fact": "WebGPU"
-            },
-            {
-              "pointer": "/leadArm/fingerprinting/1",
               "fact": "Detailed browser and device hints"
             },
             {
-              "pointer": "/leadArm/fingerprinting/2",
+              "pointer": "/leadArm/fingerprinting/1",
               "fact": "Cookie assignments by page scripts"
             }
           ]
@@ -1806,7 +2831,7 @@
         {
           "topic": "alias",
           "question": "Did a site hostname point to another domain?",
-          "answer": "0 recorded DNS alias findings.",
+          "answer": "The alias count is unknown.",
           "limit": "Alias checks cover supported DNS records. A shared service or DNS alias alone cannot establish tracking.",
           "evidence": [
             "/leadArm/cnameCloaks",
@@ -1817,20 +2842,20 @@
         }
       ],
       "earlier": {
-        "id": "20261219-a0bcdc6645a890c0cc52847d0496d606",
-        "measured": "2026-12-19T09:43:00.090Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "2a7ef9516377d9f859c21f96691b1e87a161f7d62e5bbd1ea9097b9336fb974c",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-7bf2fc09e628f7d814be05f31957db72",
+        "id": "20261221-7bf2fc09e628f7d814be05f31957db72",
+        "measured": "2026-12-21T11:46:15.312Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "b4d3f5449d4487fad022c77adb15bcae733c3654d3c7e97b263e59f718fa3517",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-e3727dc21bcf73fd7c1a92bf1914ea87",
         "comparable": false,
-        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Insufficient evidence because the proxy interrupted the current visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "answer": "Comparison withheld because incomplete capture.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -1842,28 +2867,34 @@
             "/comparisonArms/0/phases",
             "/comparisonArms/0/network"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 112 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 98 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
-          "supported": true,
-          "answer": "Neither visit showed a same-site analytics pattern.",
+          "supported": false,
+          "answer": "Comparison withheld because incomplete capture.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
-            "/comparisons"
+            "/comparisons",
+            "/leadArm/probes",
+            "/leadArm/phases",
+            "/leadArm/network",
+            "/comparisonArms/1/probes",
+            "/comparisonArms/1/phases",
+            "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 129 of 137 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 108 of 108 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-cb058e4bdcb57960342d6ee131e441e7",
+      "id": "20261228-061658ec1c2e48bdd18c4aba7754caba",
       "domain": "weather.gov",
-      "measured": "2026-12-21T11:46:20.330Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "fad7a586b1571464e6aa96f3026f020905922933be84deaf7473df4af8efc864",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:03.176Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "be3a79158e74ba5a6c898c2c9f83260e0ed191b1c9e7da86432a36c5f6fdbc7c",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [
@@ -1881,10 +2912,10 @@
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/45"
+          "pointer": "/leadArm/network/42"
         }
       ],
-      "summary": "0 same-site requests matched analytics or ad patterns. 6 third-party requests were classified as tracking.",
+      "summary": "0 same-site requests matched analytics or ad patterns. 8 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
       "visitGaps": [],
@@ -1901,13 +2932,13 @@
             "/leadArm/network/12",
             "/leadArm/network/16",
             "/leadArm/network/36",
-            "/leadArm/network/45"
+            "/leadArm/network/42"
           ],
           "exampleRequests": [
             12,
             16,
             36,
-            45
+            42
           ],
           "examples": [
             {
@@ -1923,8 +2954,8 @@
               "fact": "YouTube domain · youtube.com · Request 37 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/45",
-              "fact": "Google Analytics domain · google-analytics.com · Request 46 · initial load · HTTP 204"
+              "pointer": "/leadArm/network/42",
+              "fact": "Google Analytics domain · google-analytics.com · Request 43 · initial load · HTTP 204"
             }
           ]
         },
@@ -1981,7 +3012,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 48 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 50 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -2026,14 +3057,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-592309252c802829404a24874de88190",
-        "measured": "2026-12-19T09:43:05.948Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "0d8951d2e2e8489186f6ca3dcfc42b9debd0e33abf3065a7a08cd43a77b97927",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-cb058e4bdcb57960342d6ee131e441e7",
+        "id": "20261221-cb058e4bdcb57960342d6ee131e441e7",
+        "measured": "2026-12-21T11:46:20.330Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "fad7a586b1571464e6aa96f3026f020905922933be84deaf7473df4af8efc864",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-061658ec1c2e48bdd18c4aba7754caba",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -2056,126 +3087,134 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 48 of 48 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 50 of 50 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-56a9ab620d04f8104a6e3bdb5363d39c",
+      "id": "20261228-83b08b0b8d85b4955101ac28250afcab",
       "domain": "medicare.gov",
-      "measured": "2026-12-21T11:46:27.581Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "db35ee868a37013deafecf55a0fe80b243ca863d6317e7375956818fd32dc894",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:13.097Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "969ce12cb26509be72d93d037b2da638ffa882a30670bb900594b24facd32494",
+      "revision": null,
       "events": [],
       "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
         {
           "label": "New Relic domain · newrelic.com",
-          "pointer": "/leadArm/network/44"
+          "pointer": "/leadArm/network/53"
+        },
+        {
+          "label": "New Relic domain · nr-data.net",
+          "pointer": "/leadArm/network/61"
         },
         {
           "label": "YouTube domain · youtube.com",
-          "pointer": "/leadArm/network/51"
+          "pointer": "/leadArm/network/74"
         },
         {
           "label": "Tealium domain · tiqcdn.com",
-          "pointer": "/leadArm/network/52"
-        },
-        {
-          "label": "New Relic domain · bam.nr-data.net",
-          "pointer": "/leadArm/network/76"
-        },
-        {
-          "label": "Google Ads / DoubleClick domain · doubleclick.net",
-          "pointer": "/leadArm/network/83"
+          "pointer": "/leadArm/network/75"
         },
         {
           "label": "dap.digitalgov.gov",
-          "pointer": "/leadArm/network/85"
+          "pointer": "/leadArm/network/102"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/103"
+        },
+        {
+          "label": "Nextdoor services domain · nextdoor.com",
+          "pointer": "/leadArm/network/106"
         },
         {
           "label": "Microsoft Advertising domain · adnxs.com",
           "pointer": "/leadArm/network/107"
         },
         {
-          "label": "New Relic domain · nr-data.net",
-          "pointer": "/leadArm/network/109"
-        },
-        {
           "label": "Tealium domain · tealiumiq.com",
-          "pointer": "/leadArm/network/111"
+          "pointer": "/leadArm/network/108"
         },
         {
           "label": "The Trade Desk domain · adsrvr.org",
-          "pointer": "/leadArm/network/113"
-        },
-        {
-          "label": "Meta Pixel / Facebook domain · connect.facebook.net",
-          "pointer": "/leadArm/network/115"
-        },
-        {
-          "label": "Nextdoor services domain · nextdoor.com",
-          "pointer": "/leadArm/network/120"
+          "pointer": "/leadArm/network/114"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/121"
-        },
-        {
-          "label": "Index Exchange domain · casalemedia.com",
-          "pointer": "/leadArm/network/122"
-        },
-        {
-          "label": "LinkedIn domain · snap.licdn.com",
-          "pointer": "/leadArm/network/123"
+          "pointer": "/leadArm/network/116"
         },
         {
           "label": "Microsoft Advertising domain · bat.bing.com",
-          "pointer": "/leadArm/network/126"
+          "pointer": "/leadArm/network/117"
+        },
+        {
+          "label": "LinkedIn domain · snap.licdn.com",
+          "pointer": "/leadArm/network/118"
+        },
+        {
+          "label": "Meta Pixel / Facebook domain · connect.facebook.net",
+          "pointer": "/leadArm/network/119"
         },
         {
           "label": "Adobe Experience Cloud domain · demdex.net",
-          "pointer": "/leadArm/network/133"
-        },
-        {
-          "label": "PubMatic domain · pubmatic.com",
-          "pointer": "/leadArm/network/138"
+          "pointer": "/leadArm/network/122"
         },
         {
           "label": "Yahoo Advertising domain · sp.analytics.yahoo.com",
-          "pointer": "/leadArm/network/153"
+          "pointer": "/leadArm/network/137"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/158"
+          "pointer": "/leadArm/network/143"
         },
         {
-          "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/160"
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/144"
         },
         {
           "label": "Nextdoor domain · flask.nextdoor.com",
-          "pointer": "/leadArm/network/162"
+          "pointer": "/leadArm/network/146"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/148"
         },
         {
           "label": "Google Ads / DoubleClick domain · adservice.google.com",
+          "pointer": "/leadArm/network/157"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/173"
+        },
+        {
+          "label": "BidSwitch domain · bidswitch.net",
+          "pointer": "/leadArm/network/174"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
           "pointer": "/leadArm/network/175"
         },
         {
+          "label": "New Relic domain · bam.nr-data.net",
+          "pointer": "/leadArm/network/178"
+        },
+        {
           "label": "Adobe Experience Cloud domain · adobedc.net",
-          "pointer": "/leadArm/network/199"
+          "pointer": "/leadArm/network/206"
         },
         {
           "label": "Google Fonts / Static domain · fonts.googleapis.com",
-          "pointer": "/leadArm/network/221"
+          "pointer": "/leadArm/network/222"
         },
         {
           "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/229"
+          "pointer": "/leadArm/network/227"
         }
       ],
-      "summary": "At least 6 same-site requests matched analytics or ad patterns. At least 118 third-party requests were classified as tracking.",
+      "summary": "At least 6 same-site requests matched analytics or ad patterns. A matching request received a 2xx response. At least 130 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
       "visitGaps": [],
@@ -2184,44 +3223,44 @@
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "At least 44 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "At least 45 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
             "/leadArm/probes/network",
-            "/leadArm/network/38",
-            "/leadArm/network/44",
-            "/leadArm/network/45",
+            "/leadArm/network/39",
+            "/leadArm/network/43",
             "/leadArm/network/48",
-            "/leadArm/network/51"
+            "/leadArm/network/53",
+            "/leadArm/network/61"
           ],
           "exampleRequests": [
-            38,
-            44,
-            45,
+            39,
+            43,
             48,
-            51
+            53,
+            61
           ],
           "examples": [
             {
-              "pointer": "/leadArm/network/38",
-              "fact": "Outside host · see original · Request 39 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/39",
+              "fact": "Outside host · see original · Request 40 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/44",
-              "fact": "New Relic domain · newrelic.com · Request 45 · initial load · HTTP 200"
-            },
-            {
-              "pointer": "/leadArm/network/45",
-              "fact": "Outside host · see original · Request 46 · initial load · HTTP 202"
+              "pointer": "/leadArm/network/43",
+              "fact": "Outside host · see original · Request 44 · initial load · HTTP 200"
             },
             {
               "pointer": "/leadArm/network/48",
               "fact": "Outside host · see original · Request 49 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/51",
-              "fact": "YouTube domain · youtube.com · Request 52 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/53",
+              "fact": "New Relic domain · newrelic.com · Request 54 · initial load · HTTP 200"
+            },
+            {
+              "pointer": "/leadArm/network/61",
+              "fact": "New Relic domain · nr-data.net · Request 62 · initial load · HTTP 200"
             }
           ]
         },
@@ -2240,7 +3279,7 @@
         {
           "topic": "storage",
           "question": "Which cookies had an explicit expiry?",
-          "answer": "45 cookies with an explicit expiry. 26 third-party cookies in that group.",
+          "answer": "49 cookies with an explicit expiry. 27 third-party cookies in that group.",
           "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
@@ -2249,15 +3288,15 @@
           "exampleRequests": [],
           "examples": [
             {
-              "pointer": "/leadArm/cookies/22",
+              "pointer": "/leadArm/cookies/15",
               "fact": "_fbp · first-party · about 90 days remaining in the browser"
             },
             {
-              "pointer": "/leadArm/cookies/42",
+              "pointer": "/leadArm/cookies/41",
               "fact": "_ga · first-party · about 400 days remaining in the browser"
             },
             {
-              "pointer": "/leadArm/cookies/43",
+              "pointer": "/leadArm/cookies/42",
               "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
             }
           ]
@@ -2278,7 +3317,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 275 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 287 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -2335,24 +3374,26 @@
         }
       ],
       "earlier": {
-        "id": "20261219-dbda4331497899cc9de96dee66309062",
-        "measured": "2026-12-19T09:43:14.100Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "24a28be233a011413e7d02970d416d0e3025756c0deae503d6c7dceb2995cc6c",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-56a9ab620d04f8104a6e3bdb5363d39c",
+        "id": "20261221-56a9ab620d04f8104a6e3bdb5363d39c",
+        "measured": "2026-12-21T11:46:27.581Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "db35ee868a37013deafecf55a0fe80b243ca863d6317e7375956818fd32dc894",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-83b08b0b8d85b4955101ac28250afcab",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 recorded a same-site analytics pattern without a linked 2xx response. This cannot establish complete totals or equality.",
+          "answer": "Comparison withheld because incomplete capture. A same-site analytics request and its 2xx response were recorded in visit 1. This cannot establish complete totals or equality.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
             "/comparisons",
+            "/leadArm/beacons/0",
+            "/leadArm/network/207",
             "/leadArm/probes",
             "/leadArm/phases",
             "/leadArm/network",
@@ -2360,16 +3401,20 @@
             "/comparisonArms/0/phases",
             "/comparisonArms/0/network"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 143 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 140 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Comparison withheld because incomplete capture. Visit 1 recorded a same-site analytics pattern without a linked 2xx response. Visit 3 recorded a same-site analytics pattern without a linked 2xx response. This cannot establish complete totals or equality.",
+          "answer": "Comparison withheld because incomplete capture. A same-site analytics request and its 2xx response were recorded in both visits. This cannot establish complete totals or equality.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
             "/comparisons",
+            "/leadArm/beacons/0",
+            "/leadArm/network/207",
+            "/comparisonArms/1/beacons/0",
+            "/comparisonArms/1/network/205",
             "/leadArm/probes",
             "/leadArm/phases",
             "/leadArm/network",
@@ -2377,19 +3422,19 @@
             "/comparisonArms/1/phases",
             "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 257 of 281 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 259 of 283 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-8c74f29921e47f9e52f67ab784a6775c",
+      "id": "20261228-46ffcb4c282c235ec351f57fb192bd20",
       "domain": "target.com",
-      "measured": "2026-12-21T11:46:42.571Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "6b75903a20be9774b89d6a740c6a376f1b17caefbb91a284b6b443f8d5a2801d",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:32.837Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "1da47882a77086c7342ca7acabf1449239a08bcd5bf80561016c1ef7f9c562ea",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
       "destinations": [
         {
           "label": "DoubleVerify domain · doubleverify.com",
@@ -2405,79 +3450,79 @@
         },
         {
           "label": "Adobe Experience Cloud domain · adobedtm.com",
-          "pointer": "/leadArm/network/113"
+          "pointer": "/leadArm/network/110"
         },
         {
           "label": "Google Ads / DoubleClick domain · googlesyndication.com",
-          "pointer": "/leadArm/network/179"
+          "pointer": "/leadArm/network/185"
         },
         {
           "label": "Adobe Experience Cloud domain · demdex.net",
-          "pointer": "/leadArm/network/195"
+          "pointer": "/leadArm/network/191"
         },
         {
           "label": "HUMAN Security (PerimeterX) domain · px-cdn.net",
-          "pointer": "/leadArm/network/206"
-        },
-        {
-          "label": "Attentive domain · attn.tv",
-          "pointer": "/leadArm/network/207"
+          "pointer": "/leadArm/network/210"
         },
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/230"
+          "pointer": "/leadArm/network/212"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/232"
-        },
-        {
-          "label": "Google Ads / DoubleClick domain · googleadservices.com",
-          "pointer": "/leadArm/network/242"
+          "pointer": "/leadArm/network/214"
         },
         {
           "label": "Google Fonts / Static domain · fonts.googleapis.com",
-          "pointer": "/leadArm/network/261"
+          "pointer": "/leadArm/network/244"
+        },
+        {
+          "label": "Attentive domain · attn.tv",
+          "pointer": "/leadArm/network/247"
         },
         {
           "label": "Google Fonts / Static domain · fonts.gstatic.com",
-          "pointer": "/leadArm/network/264"
+          "pointer": "/leadArm/network/249"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googleadservices.com",
+          "pointer": "/leadArm/network/286"
         },
         {
           "label": "Attentive domain · attentivemobile.com",
-          "pointer": "/leadArm/network/269"
+          "pointer": "/leadArm/network/306"
         },
         {
           "label": "Adobe Experience Cloud domain · adobedc.net",
-          "pointer": "/leadArm/network/271"
-        },
-        {
-          "label": "FullStory domain · edge.fullstory.com",
-          "pointer": "/leadArm/network/311"
+          "pointer": "/leadArm/network/308"
         },
         {
           "label": "HUMAN Security (PerimeterX) domain · px-client.net",
-          "pointer": "/leadArm/network/313"
+          "pointer": "/leadArm/network/312"
         },
         {
           "label": "Google ad traffic quality domain · adtrafficquality.google",
-          "pointer": "/leadArm/network/330"
+          "pointer": "/leadArm/network/331"
+        },
+        {
+          "label": "FullStory domain · edge.fullstory.com",
+          "pointer": "/leadArm/network/332"
         },
         {
           "label": "FullStory domain · fullstory.com",
-          "pointer": "/leadArm/network/332"
+          "pointer": "/leadArm/network/349"
         }
       ],
-      "summary": "Same-site count unknown. At least 91 third-party requests were classified as tracking.",
-      "networkTotalsComplete": false,
-      "networkStatus": "partial",
+      "summary": "Same-site count unknown. 96 third-party requests were classified as tracking.",
+      "networkTotalsComplete": true,
+      "networkStatus": "complete",
       "visitGaps": [],
-      "coverageNote": "Network capture was partial because the browser could not confirm whether a service worker handled a page request locally. Other requests may have been missed.",
+      "coverageNote": "",
       "questions": [
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "At least 45 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "44 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
@@ -2486,14 +3531,14 @@
             "/leadArm/network/2",
             "/leadArm/network/3",
             "/leadArm/network/25",
-            "/leadArm/network/90"
+            "/leadArm/network/92"
           ],
           "exampleRequests": [
             1,
             2,
             3,
             25,
-            90
+            92
           ],
           "examples": [
             {
@@ -2513,8 +3558,8 @@
               "fact": "HUMAN Security (PerimeterX) domain · px-cloud.net · Request 26 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/90",
-              "fact": "Outside host · see original · Request 91 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/92",
+              "fact": "Outside host · see original · Request 93 · initial load · HTTP 200"
             }
           ]
         },
@@ -2558,7 +3603,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 422 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 421 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -2571,7 +3616,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "At least 7 recorded signal groups.",
+          "answer": "At least 6 recorded signal groups.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -2589,22 +3634,22 @@
             },
             {
               "pointer": "/leadArm/fingerprinting/2",
-              "fact": "WebGL"
-            },
-            {
-              "pointer": "/leadArm/fingerprinting/3",
               "fact": "Audio"
             },
             {
-              "pointer": "/leadArm/fingerprinting/4",
+              "pointer": "/leadArm/fingerprinting/3",
               "fact": "Detailed browser and device hints"
+            },
+            {
+              "pointer": "/leadArm/fingerprinting/4",
+              "fact": "WebRTC"
             }
           ]
         },
         {
           "topic": "alias",
           "question": "Did a site hostname point to another domain?",
-          "answer": "The alias count is unknown.",
+          "answer": "0 recorded DNS alias findings.",
           "limit": "Alias checks cover supported DNS records. A shared service or DNS alias alone cannot establish tracking.",
           "evidence": [
             "/leadArm/cnameCloaks",
@@ -2615,20 +3660,20 @@
         }
       ],
       "earlier": {
-        "id": "20261219-8bc8fca5af0e6984c4bb0af7dedb4e80",
-        "measured": "2026-12-19T09:43:31.900Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "6653ab42fd71682dbfbcc71c72d38f05bf89d0d4a0cf5f2c76eab71762f62066",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-8c74f29921e47f9e52f67ab784a6775c",
+        "id": "20261221-8c74f29921e47f9e52f67ab784a6775c",
+        "measured": "2026-12-21T11:46:42.571Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "6b75903a20be9774b89d6a740c6a376f1b17caefbb91a284b6b443f8d5a2801d",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-46ffcb4c282c235ec351f57fb192bd20",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. Visit 1 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -2640,12 +3685,12 @@
             "/comparisonArms/0/phases",
             "/comparisonArms/0/network"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 328 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 302 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Comparison withheld because incomplete capture.",
+          "answer": "Comparison withheld because incomplete capture. Visit 1 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -2657,19 +3702,19 @@
             "/comparisonArms/1/phases",
             "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 354 of 396 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 350 of 388 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-861c013b641553a6afff15a274cfdbb1",
+      "id": "20261228-8194af3dc39769df6fb48e3707729b7c",
       "domain": "khanacademy.org",
-      "measured": "2026-12-21T11:46:49.382Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "3df9fb8fbfebb6c1b996f7ab0d960849d8680fc2d0cff6b3c230dc21605ac019",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:41.921Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "b47180ad1582d9af7e42f87d72bc9188eef0436b8b34e899fe848fe3a24508ed",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
@@ -2681,42 +3726,50 @@
         },
         {
           "label": "Transcend domain · transcend-cdn.com",
-          "pointer": "/leadArm/network/99"
+          "pointer": "/leadArm/network/105"
         },
         {
           "label": "Meta Pixel / Facebook domain · connect.facebook.net",
-          "pointer": "/leadArm/network/167"
+          "pointer": "/leadArm/network/173"
         },
         {
           "label": "Stripe Fraud / Radar domain · js.stripe.com",
-          "pointer": "/leadArm/network/170"
+          "pointer": "/leadArm/network/176"
         },
         {
           "label": "mParticle domain · mparticle.com",
-          "pointer": "/leadArm/network/181"
+          "pointer": "/leadArm/network/186"
         },
         {
           "label": "Google services domain · google.com",
-          "pointer": "/leadArm/network/182"
+          "pointer": "/leadArm/network/187"
         },
         {
           "label": "Google Fonts / Static domain · gstatic.com",
-          "pointer": "/leadArm/network/184"
+          "pointer": "/leadArm/network/193"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · m.stripe.network",
+          "pointer": "/leadArm/network/206"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · r.stripe.com",
+          "pointer": "/leadArm/network/211"
         }
       ],
-      "summary": "Same-site count unknown. At least 12 third-party requests were classified as tracking.",
+      "summary": "Same-site count unknown. At least 24 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
-      "networkStatus": "complete",
+      "networkStatus": "partial",
       "visitGaps": [
         "document-changed",
         "scroll"
       ],
-      "coverageNote": "The page changed during the visit. The planned scroll could not be verified. The log covers this visit. A complete test could produce different totals.",
+      "coverageNote": "The page changed during the visit. The planned scroll could not be verified. Network capture was partial because an isolated frame ran separately and some of its traffic may be missing. Other requests may have been missed.",
       "questions": [
         {
           "topic": "destinations",
           "question": "Which outside hosts had successful responses?",
-          "answer": "At least 16 third-party hosts with a 2xx response in the recorded rows.",
+          "answer": "At least 19 third-party hosts with a 2xx response in the recorded rows.",
           "limit": "Only final hosts are counted here. Redirects, preflights, blocked rows and service-worker responses are excluded. A response can be cached.",
           "evidence": [
             "/leadArm/network",
@@ -2724,15 +3777,15 @@
             "/leadArm/network/9",
             "/leadArm/network/12",
             "/leadArm/network/13",
-            "/leadArm/network/92",
-            "/leadArm/network/98"
+            "/leadArm/network/96",
+            "/leadArm/network/104"
           ],
           "exampleRequests": [
             9,
             12,
             13,
-            92,
-            98
+            96,
+            104
           ],
           "examples": [
             {
@@ -2748,12 +3801,12 @@
               "fact": "TrustArc domain · trustarc.com · Request 14 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/92",
-              "fact": "Outside host · see original · Request 93 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/96",
+              "fact": "Outside host · see original · Request 97 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/98",
-              "fact": "Outside host · see original · Request 99 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/104",
+              "fact": "Outside host · see original · Request 105 · initial load · HTTP 200"
             }
           ]
         },
@@ -2797,7 +3850,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 199 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 216 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -2849,20 +3902,20 @@
         }
       ],
       "earlier": {
-        "id": "20261219-b4dbd6ac6ff2636b13225b9220879a35",
-        "measured": "2026-12-19T09:43:40.145Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "f0cdb415a07707f53af57a6d5ae997e6ab0acee650b49e8920f3faf4c01a0fad",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-861c013b641553a6afff15a274cfdbb1",
+        "id": "20261221-861c013b641553a6afff15a274cfdbb1",
+        "measured": "2026-12-21T11:46:49.382Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "3df9fb8fbfebb6c1b996f7ab0d960849d8680fc2d0cff6b3c230dc21605ac019",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-8194af3dc39769df6fb48e3707729b7c",
         "comparable": false,
-        "reason": "Insufficient evidence because a requested scroll check did not finish. Insufficient evidence because a visit could not be tied to one document. Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Insufficient evidence because a requested scroll check did not finish. Insufficient evidence because a visit could not be tied to one document. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
+          "answer": "Comparison withheld because incomplete scroll check, incomplete capture, visit could not be tied to one document.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -2874,12 +3927,12 @@
             "/comparisonArms/0/phases",
             "/comparisonArms/0/network"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 206 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 198 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Comparison withheld because incomplete scroll check, visit could not be tied to one document. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
+          "answer": "Comparison withheld because incomplete scroll check, incomplete capture, visit could not be tied to one document.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -2891,31 +3944,31 @@
             "/comparisonArms/1/phases",
             "/comparisonArms/1/network"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 173 of 197 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 208 of 211 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-aab948c362461e459e0e99739d394578",
+      "id": "20261228-f3fd6c62c0579998bca8bf3288e79593",
       "domain": "pbskids.org",
-      "measured": "2026-12-21T11:46:55.163Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "42d014240df78692279a0cf6226c4d7462c5516d17aec0cd92557a9a9b08150a",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:50.921Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "03eb273c75941f6158b7487ea14e7203468eff26576048514b953acc135898b4",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
-          "pointer": "/leadArm/network/36"
+          "pointer": "/leadArm/network/37"
         },
         {
           "label": "Sentry domain · sentry.io",
-          "pointer": "/leadArm/network/122"
+          "pointer": "/leadArm/network/155"
         },
         {
           "label": "Google Analytics domain · google-analytics.com",
-          "pointer": "/leadArm/network/139"
+          "pointer": "/leadArm/network/170"
         }
       ],
       "summary": "0 same-site requests matched analytics or ad patterns. 5 third-party requests were classified as tracking.",
@@ -2932,27 +3985,27 @@
           "evidence": [
             "/leadArm/network",
             "/leadArm/probes/network",
-            "/leadArm/network/36",
-            "/leadArm/network/122",
-            "/leadArm/network/139"
+            "/leadArm/network/37",
+            "/leadArm/network/155",
+            "/leadArm/network/170"
           ],
           "exampleRequests": [
-            36,
-            122,
-            139
+            37,
+            155,
+            170
           ],
           "examples": [
             {
-              "pointer": "/leadArm/network/36",
-              "fact": "Shared Google tag host · googletagmanager.com · Request 37 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/37",
+              "fact": "Shared Google tag host · googletagmanager.com · Request 38 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/122",
-              "fact": "Sentry domain · sentry.io · Request 123 · initial load · HTTP 200"
+              "pointer": "/leadArm/network/155",
+              "fact": "Sentry domain · sentry.io · Request 156 · initial load · HTTP 200"
             },
             {
-              "pointer": "/leadArm/network/139",
-              "fact": "Google Analytics domain · google-analytics.com · Request 140 · initial load · HTTP 204"
+              "pointer": "/leadArm/network/170",
+              "fact": "Google Analytics domain · google-analytics.com · Request 171 · initial load · HTTP 204"
             }
           ]
         },
@@ -2980,11 +4033,11 @@
           "exampleRequests": [],
           "examples": [
             {
-              "pointer": "/leadArm/cookies/1",
+              "pointer": "/leadArm/cookies/0",
               "fact": "_ga_… family · first-party · about 400 days remaining in the browser"
             },
             {
-              "pointer": "/leadArm/cookies/2",
+              "pointer": "/leadArm/cookies/1",
               "fact": "_ga · first-party · about 400 days remaining in the browser"
             }
           ]
@@ -3005,7 +4058,7 @@
         {
           "topic": "signals",
           "question": "Was Global Privacy Control visible?",
-          "answer": "Sec-GPC was set to 1 on 0 of 198 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
+          "answer": "Sec-GPC was set to 1 on 0 of 240 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal.",
           "limit": "A signal seen in the browser cannot show how a server interpreted it.",
           "evidence": [
             "/leadArm/conditions",
@@ -3050,32 +4103,26 @@
         }
       ],
       "earlier": {
-        "id": "20261219-5aba75749cb0a0b0fef35fe45a837e9e",
-        "measured": "2026-12-19T09:43:46.850Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "a5f9b203a93366c21713fcfd4fcd20615bf4fa3755cffcdb24866f394adbd10c",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-aab948c362461e459e0e99739d394578",
+        "id": "20261221-aab948c362461e459e0e99739d394578",
+        "measured": "2026-12-21T11:46:55.163Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "42d014240df78692279a0cf6226c4d7462c5516d17aec0cd92557a9a9b08150a",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-f3fd6c62c0579998bca8bf3288e79593",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/0/probes",
-            "/comparisonArms/0/phases",
-            "/comparisonArms/0/network"
+            "/comparisons"
           ],
-          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 195 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 205 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3086,17 +4133,17 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "In the GPC visit · Sec-GPC was set to 1 on 196 of 198 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 243 of 245 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-2c1668969987ba18128c08147d70579e",
+      "id": "20261228-a550788b77c3f93c43ef41f1b7210497",
       "domain": "debian.org",
-      "measured": "2026-12-21T11:47:00.245Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "45358b214d55da18bd56c0269f2373e55adfa2a6fa0f7cbc67abb796b3ce5d52",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:02:57.361Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "c59e5039c541cbf49cc6dbb691d371f3b330e407c3210a368937e6d4a1722f24",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -3194,14 +4241,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-75e274dccdfc1fa3cce869872410d0af",
-        "measured": "2026-12-19T09:43:52.641Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "042a973f6d263ba13ce23459b4a6b305eb5f5a7fc96b2095c6b27040c20bcabb",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-2c1668969987ba18128c08147d70579e",
+        "id": "20261221-2c1668969987ba18128c08147d70579e",
+        "measured": "2026-12-21T11:47:00.245Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "45358b214d55da18bd56c0269f2373e55adfa2a6fa0f7cbc67abb796b3ce5d52",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-a550788b77c3f93c43ef41f1b7210497",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -3229,12 +4276,12 @@
       ]
     },
     {
-      "id": "20261221-9ed03e6adefea81001e542574a4d5aa2",
+      "id": "20261228-dd07b1bd7d1d33514721c82057d955d2",
       "domain": "python.org",
-      "measured": "2026-12-21T11:47:04.636Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "cee90c39ffb32f863560120a2c5c4274ce7fd5e76bf9e6bc588413d2ed6196b3",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:05.044Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "ff4d73b3a511b20ecae6a33acea6aab114775f42d0b85342baca2e1a4d28ac22",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [
@@ -3351,14 +4398,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-b537bab8f674f18256fef32fe210c70d",
-        "measured": "2026-12-19T09:43:57.954Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "5b2c33a5c778e532d6c701b9694fd7af1efe37b93f3cc9ed7d86f98f4a726fdf",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-9ed03e6adefea81001e542574a4d5aa2",
+        "id": "20261221-9ed03e6adefea81001e542574a4d5aa2",
+        "measured": "2026-12-21T11:47:04.636Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "cee90c39ffb32f863560120a2c5c4274ce7fd5e76bf9e6bc588413d2ed6196b3",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-dd07b1bd7d1d33514721c82057d955d2",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -3386,12 +4433,12 @@
       ]
     },
     {
-      "id": "20261221-4467218c65451b877d19b77d3ecb07d2",
+      "id": "20261228-13e2366d4b74755b63001b9250b958b6",
       "domain": "eff.org",
-      "measured": "2026-12-21T11:47:09.551Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "55b0bca4ebc9155e39797da8335f4bbf15de2fef0e897f50e163c08f05daa96f",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:12.563Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "d92f370030344374fc53fd1227634b3c06d7495ace50f85e7faec2a99e0ef15c",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -3494,14 +4541,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-0ac97078999575f8ad7f46a39eca9bee",
-        "measured": "2026-12-19T09:44:03.104Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "3489a6efaefddc4dcdb1281d53f3d98aeb5f612e255ba81daf2fbb551aa39c0e",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-4467218c65451b877d19b77d3ecb07d2",
+        "id": "20261221-4467218c65451b877d19b77d3ecb07d2",
+        "measured": "2026-12-21T11:47:09.551Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "55b0bca4ebc9155e39797da8335f4bbf15de2fef0e897f50e163c08f05daa96f",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-13e2366d4b74755b63001b9250b958b6",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -3529,14 +4576,14 @@
       ]
     },
     {
-      "id": "20261221-d2f10e09f01f45e24273a0ecb760a600",
+      "id": "20261228-f5ac00090c45fe66a99f9e9d0dc3e491",
       "domain": "creativecommons.org",
-      "measured": "2026-12-21T11:47:14.468Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "4ab4aec730ed573ae67889f249b429a57144f9d75c572c408dd58b0d453fca8d",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:20.655Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "e69721f7dddf1b6c46146ec116ff9d7a165a45264b71e6ed48646012c39af17f",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "analyticsNote": "The visit did not establish a complete analytics count.",
       "destinations": [
         {
           "label": "Shared Google tag host · googletagmanager.com",
@@ -3667,7 +4714,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "3 recorded signal groups.",
+          "answer": "At least 2 recorded signal groups.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -3677,14 +4724,10 @@
           "examples": [
             {
               "pointer": "/leadArm/fingerprinting/0",
-              "fact": "Canvas"
-            },
-            {
-              "pointer": "/leadArm/fingerprinting/1",
               "fact": "Detailed browser and device hints"
             },
             {
-              "pointer": "/leadArm/fingerprinting/2",
+              "pointer": "/leadArm/fingerprinting/1",
               "fact": "Cookie assignments by page scripts"
             }
           ]
@@ -3703,20 +4746,20 @@
         }
       ],
       "earlier": {
-        "id": "20261219-c5a7546a806cfb78bd5438c908a5a0c5",
-        "measured": "2026-12-19T09:44:08.766Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "eea97786bea10f22a821e31e467652c7a7a31a47845c34f2de0ef2b725a1ac47",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-d2f10e09f01f45e24273a0ecb760a600",
+        "id": "20261221-d2f10e09f01f45e24273a0ecb760a600",
+        "measured": "2026-12-21T11:47:14.468Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "4ab4aec730ed573ae67889f249b429a57144f9d75c572c408dd58b0d453fca8d",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-f5ac00090c45fe66a99f9e9d0dc3e491",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. Visit 1 had incomplete request body inspection.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -3733,7 +4776,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -3750,12 +4793,12 @@
       ]
     },
     {
-      "id": "20261221-c05659b9afdd5dc77ee5c9d82505d9b5",
+      "id": "20261228-c012865a2052a361ab79a85ce354e09b",
       "domain": "gutenberg.org",
-      "measured": "2026-12-21T11:47:18.645Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "6c4cc665ae62d4733527b5fb874f17ec7bed175d167496470eb8aae04a998a66",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:29.928Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "d162931ab5fce84ebe9b8fab4e26c40c0b138f0cd0b86a72914180e2407caea6",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -3853,14 +4896,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-02be3aeb85d912d8ec6d61e21a2987ef",
-        "measured": "2026-12-19T09:44:13.128Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "0b78867347f89d1328f622c9f75372f106fd27b86ab074b6f3fc89e9582402c6",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-c05659b9afdd5dc77ee5c9d82505d9b5",
+        "id": "20261221-c05659b9afdd5dc77ee5c9d82505d9b5",
+        "measured": "2026-12-21T11:47:18.645Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "6c4cc665ae62d4733527b5fb874f17ec7bed175d167496470eb8aae04a998a66",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-c012865a2052a361ab79a85ce354e09b",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -3888,16 +4931,16 @@
       ]
     },
     {
-      "id": "20261221-d201fc34a8bcdaaf998d200d748e0bc5",
+      "id": "20261228-b8ea84a5d6093ee3095c7db42113d710",
       "domain": "ietf.org",
-      "measured": "2026-12-21T11:47:23.256Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "8b38c94b9814b382e61a9477b0b31f23f7d6cdd14b81f1357544e80abebb38a7",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:37.076Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "578a7be80621175a910aff34ac0de2d5f2720faaf58efc71093a6028fa2535ba",
+      "revision": null,
       "events": [],
-      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "analyticsNote": "",
       "destinations": [],
-      "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
+      "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
       "visitGaps": [],
@@ -3968,7 +5011,7 @@
         {
           "topic": "api",
           "question": "Which browser features were queried?",
-          "answer": "1 recorded signal group.",
+          "answer": "At least 1 recorded signal group.",
           "limit": "Signal groups are different from individual calls. API activity alone cannot establish fingerprinting intent or transmission.",
           "evidence": [
             "/leadArm/fingerprinting",
@@ -3996,59 +5039,47 @@
         }
       ],
       "earlier": {
-        "id": "20261219-189e658d69b13efec692054bd228a200",
-        "measured": "2026-12-19T09:44:17.877Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "35f4ceccbeae943ede66d7bc05f7257ec9c401b5d25c27047a9e304374a08e22",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-d201fc34a8bcdaaf998d200d748e0bc5",
+        "id": "20261221-d201fc34a8bcdaaf998d200d748e0bc5",
+        "measured": "2026-12-21T11:47:23.256Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "8b38c94b9814b382e61a9477b0b31f23f7d6cdd14b81f1357544e80abebb38a7",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-b8ea84a5d6093ee3095c7db42113d710",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/0/probes",
-            "/comparisonArms/0/phases",
-            "/comparisonArms/0/network"
+            "/comparisons"
           ],
           "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 18 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
-          "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
+          "supported": true,
+          "answer": "Neither visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
-            "/comparisons",
-            "/leadArm/probes",
-            "/leadArm/phases",
-            "/leadArm/network",
-            "/comparisonArms/1/probes",
-            "/comparisonArms/1/phases",
-            "/comparisonArms/1/network"
+            "/comparisons"
           ],
           "signal": "In the GPC visit · Sec-GPC was set to 1 on 18 of 18 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
     {
-      "id": "20261221-fd4c5af72aa2533158034cdf0922a818",
+      "id": "20261228-5020da6ca2224124970a05df0e390d43",
       "domain": "www.gov.uk",
-      "measured": "2026-12-21T11:47:27.598Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "61ab24af56d9626149ea640c1af50a30305fa3a8074417db7935219b43ff2822",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:43.940Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "cf64e5c1ab224f033568253e9c7cc6e136ba26b525339b32f66157c397aa89da",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -4151,14 +5182,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-610e18c647287db8f2e442d91e57a58b",
-        "measured": "2026-12-19T09:44:22.834Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "524873e04ed11c79e32ef9081913e727372d5374e1b95506088fca28ab05dbe8",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-fd4c5af72aa2533158034cdf0922a818",
+        "id": "20261221-fd4c5af72aa2533158034cdf0922a818",
+        "measured": "2026-12-21T11:47:27.598Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "61ab24af56d9626149ea640c1af50a30305fa3a8074417db7935219b43ff2822",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-5020da6ca2224124970a05df0e390d43",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
@@ -4186,12 +5217,12 @@
       ]
     },
     {
-      "id": "20261221-e482bb785af447435e26e55953b53e9a",
+      "id": "20261228-b1a50b0f1189445140dbb44f59f64f46",
       "domain": "xkcd.com",
-      "measured": "2026-12-21T11:47:31.671Z",
-      "scanner": "sbl-v3.28.0",
-      "sha256": "6b4b861c0dd87d665964b23b94bd51ead1c1afe25a6a89171845a182cc75bb74",
-      "revision": "7add3779e053c18ddf21f0fc74206aed93a4d29a",
+      "measured": "2026-12-28T13:03:49.807Z",
+      "scanner": "sbl-v3.39.0",
+      "sha256": "794850a9b158f0b53510481cc3b19fdf4f6987c0736d2362170a39ddf44c3d7f",
+      "revision": null,
       "events": [],
       "analyticsNote": "",
       "destinations": [],
@@ -4289,14 +5320,14 @@
         }
       ],
       "earlier": {
-        "id": "20261219-18e1cc3a27744a304fd572d3a127551e",
-        "measured": "2026-12-19T09:44:27.119Z",
-        "scanner": "sbl-v3.24.0",
-        "sha256": "8e45adde7de0067faea9567f9d086835778a5b9ad4f13c027561d5898e163604",
-        "revision": "f2ab209c49a5d4146b90c307ef7966d57424d657",
-        "current": "20261221-e482bb785af447435e26e55953b53e9a",
+        "id": "20261221-e482bb785af447435e26e55953b53e9a",
+        "measured": "2026-12-21T11:47:31.671Z",
+        "scanner": "sbl-v3.28.0",
+        "sha256": "6b4b861c0dd87d665964b23b94bd51ead1c1afe25a6a89171845a182cc75bb74",
+        "revision": "9d8688fb2905ac397698d9a13efd1334167d0990",
+        "current": "20261228-b1a50b0f1189445140dbb44f59f64f46",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits."
+        "reason": "The browser, automation or blocking engine changed between visits. Not comparable: the scanner version changed between visits."
       },
       "comparisons": [
         {
