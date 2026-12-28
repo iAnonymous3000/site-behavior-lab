@@ -5,7 +5,7 @@ import type { ScanReportV3 } from "./v3/schema";
 import { baselineCoverage, compilePublications, publicationComparison, requireNewPublication } from "./v3/cases/compile";
 import { prepareInspection, compareInspections } from "./v3/inspect";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { lookupIn, reviewIn } from "./v3/cases/edition";
+import { lookupIn, packEdition, reviewIn, unpackEdition } from "./v3/cases/edition";
 import { publicEdition, lookup, federalCount, reviewMetadata } from "./v3/cases/library";
 import { cases } from "./v3/cases/questions";
 import { caseRows } from "./v3/cases/rows";
@@ -252,7 +252,12 @@ test("a partial same-version comparison explains skipped testing and the remaini
 });
 
 test("the rendered public edition reproduces every lookup, example and correction offline", () => {
-  const edition = publicEdition();
+  const originalEdition = publicEdition();
+  const packed = packEdition(originalEdition);
+  const edition = unpackEdition(packed);
+  assert.deepEqual(edition, originalEdition);
+  const saved = Buffer.byteLength(JSON.stringify(originalEdition)) - Buffer.byteLength(JSON.stringify(packed));
+  assert.ok(saved > 0, "The page keeps all fields without repeating the keys for every row");
   const expected = snapshot.items.map(({ destinations: _d, networkTotalsComplete: _t, networkStatus: _n,
     visitGaps: _g, observations: _o, questions, ...item }) => ({
     ...item, questions: questions.map(({ exampleRequests: _r, topic, question, limit, ...q }) =>
@@ -261,7 +266,7 @@ test("the rendered public edition reproduces every lookup, example and correctio
   assert.deepEqual(edition.publications, expected);
   assert.deepEqual(edition.history, snapshot.history);
   assert.deepEqual(edition.reviewEvents, snapshot.reviewEvents);
-  for (const row of [...snapshot.items, ...snapshot.history, { domain: "new.example" }]) {
+  for (const row of [...snapshot.items, ...snapshot.history, ...edition.activities, { domain: "new.example" }]) {
     const original = lookup(row.domain);
     assert.deepEqual(lookupIn(edition, row.domain), {
       ...original, report: expected.find(item => item.id === original.report?.id)

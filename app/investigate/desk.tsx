@@ -13,7 +13,7 @@ import { CASE_LIMIT, openCase, readPrivateFile, type Casebook } from "@/lib/v3/c
 import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
 import { useLeaveWarning } from "./use-leave-warning";
-import type { CaseRows, Library } from "@/lib/v3/cases/edition";
+import { unpackEdition, type CaseRows, type PageEdition } from "@/lib/v3/cases/edition";
 import { unpackPageReportV3, type PageReportV3 } from "@/lib/v3/report-page-props";
 import { PublicLookup, SiteSearch } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
@@ -65,9 +65,10 @@ function FileDetails({ file, kind, heading }: {
   </div>;
 }
 
-export function InspectionDesk({ example: packed, base = "", rows, edition }: {
-  example: { report: PageReportV3; sha256: string } | null; base?: string; rows: CaseRows; edition: Library;
+export function InspectionDesk({ example: packed, base = "", rows, edition: pageEdition }: {
+  example: { report: PageReportV3; sha256: string } | null; base?: string; rows: CaseRows; edition: PageEdition;
 }) {
+  const [edition] = useState(() => unpackEdition(pageEdition));
   const [example] = useState<InspectionFile | null>(() => packed && {
     sha256: packed.sha256, report: unpackPageReportV3(packed.report)
   });

@@ -8,6 +8,7 @@ import { readStatusManifestV3 } from "@/lib/status-snapshot";
 import { parseStrictJson } from "@/lib/strict-json";
 import { prepareInspection } from "@/lib/v3/inspect";
 import { publicEdition } from "@/lib/v3/cases/library";
+import { packEdition } from "@/lib/v3/cases/edition";
 import { packPageReportV3 } from "@/lib/v3/report-page-props";
 import { caseRows } from "@/lib/v3/cases/rows";
 import { InspectionDesk } from "./desk";
@@ -43,7 +44,7 @@ function publishedExample() {
 export default function InvestigatePage() {
   return (
     <SiteChrome activePath="/investigate/" shellClassName="da">
-      <InspectionDesk example={publishedExample()} edition={publicEdition()} rows={caseRows()} base={sitePagesBasePath()} />
+      <InspectionDesk example={publishedExample()} edition={packEdition(publicEdition())} rows={caseRows()} base={sitePagesBasePath()} />
     </SiteChrome>
   );
 }

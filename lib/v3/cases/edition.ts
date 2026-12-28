@@ -45,6 +45,27 @@ export type Library<T extends Baseline | Published = Baseline> = {
   activities: Pick<Study, "domain" | "id" | "title" | "coverage" | "measured" | "published">[];
 };
 
+// Only the server-to-page transfer omits repeated field names. Restore
+// ordinary rows for the existing offline lookup, including both dates.
+export type PageEdition = Omit<Library, "history" | "activities"> & {
+  history: [domain: string, path: string, count: number, date: string][];
+  activities: [domain: string, id: string, title: string, coverage: Study["coverage"],
+    measured: string | null, published: string | null][];
+};
+
+export function packEdition(edition: Library): PageEdition {
+  return { ...edition,
+    history: edition.history.map(h => [h.domain, h.path, h.count, h.date]),
+    activities: edition.activities.map(a => [a.domain, a.id, a.title, a.coverage, a.measured, a.published ?? null]) };
+}
+
+export function unpackEdition(page: PageEdition): Library {
+  return { ...page,
+    history: page.history.map(([domain, path, count, date]) => ({ domain, path, count, date })),
+    activities: page.activities.map(([domain, id, title, coverage, measured, published]) =>
+      ({ domain, id, title, coverage, measured, published: published ?? undefined })) };
+}
+
 export const archiveScope = "The count and latest date exclude corrected, superseded or withdrawn reports. The site page also lists those reports.";
 export const federalCount = Object.keys(directory.roots).length;
 export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
