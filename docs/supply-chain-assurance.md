@@ -28,8 +28,10 @@ CI uses Node 26.15.1 and npm 11.21.3.
 - The [auditor](../tools/cargo-audit.json) and
   [wasm-bindgen CLI](../tools/adblock-wasm/build-pins.json) have their own
   dependency locks. The build checks each upstream archive and original
-  lock digest, replaces only the listed versions and checksums, verifies the
-  resulting lock digest and builds with `--locked`. The separate tool
+  lock digest, applies the reviewed dependency changes, verifies the
+  resulting lock digest and builds with `--locked`. Each update names the
+  old version, new version and checksum. A removal must match one exact
+  entry in that version of the named package. The separate tool
   audits fail on vulnerabilities and yanked crates. Their JSON reports
   retain maintenance and soundness warnings for review.
 - Trivy v0.77.0 runs through the pinned v0.36.0 action over the repository,
@@ -399,7 +401,11 @@ result with the vendored files byte for byte. Its pins are in
 - wasm-bindgen 0.2.130 compiled from the crate archive crates.io serves
   (SHA-256 `c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a`)
   with `--locked` after checking the upstream and updated build locks as
-  described above. Both name walrus 0.27.3. The prebuilt wasm-bindgen from the project's release page
+  described above. Both name walrus 0.27.3. The CLI build uses
+  [tiny_http 0.12.2](https://rustsec.org/advisories/RUSTSEC-2026-0729.html).
+  Cargo drops its optional `log` dependency in this build. Other packages
+  still use `log`. This change only affects the CLI build lock.
+  The prebuilt wasm-bindgen from the project's release page
   is not used: it writes its git commit into the `producers` section, so its
   output differs from the vendored module in that string.
 - A neutral Cargo home under `/sbl/` and the `-C metadata` values Cargo

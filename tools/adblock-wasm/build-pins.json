@@ -29,14 +29,14 @@
   "wasmBindgenCli": {
     "version": "0.2.130",
     "walrus": "0.27.3",
-    "note": "Check the crate archive and the original lock before applying the reviewed version and checksum changes. The build lock keeps walrus fixed.",
+    "note": "Check the archive and original lock. Apply only the reviewed versions, checksums and removal of the log dependency from tiny_http. Keep walrus fixed.",
     "crate": {
       "url": "https://static.crates.io/crates/wasm-bindgen-cli/wasm-bindgen-cli-0.2.130.crate",
       "bytes": 56655,
       "sha256": "c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a",
       "directory": "wasm-bindgen-cli-0.2.130",
       "lockSha256": "653f29ed961fa8ea7264a9e28bc096e4badf258e86d1764e35c1ddf3cdd63f8a",
-      "buildLockSha256": "0d709cd892fbe703e7555683afdd0cb16ac8446e10878c6bb6600b6729ff6e95",
+      "buildLockSha256": "27bb488115770251ffdaf48e4dff7f06a420afdffd80f98006c1948f1a05b9f9",
       "updates": {
         "form_urlencoded": {
           "from": "1.2.2",
@@ -67,6 +67,12 @@
           "from": "1.0.154",
           "to": "1.0.157",
           "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+        },
+        "tiny_http": {
+          "from": "0.12.0",
+          "to": "0.12.2",
+          "checksum": "22826deb6e42ee87fd85d2a0a786edcfe5038beadc483f9ad4b5c51dba37e215",
+          "removeDependency": "log"
         },
         "url": {
           "from": "2.5.8",

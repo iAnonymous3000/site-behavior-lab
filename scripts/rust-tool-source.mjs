@@ -43,18 +43,28 @@ export function extract(archive, directory, into) {
 // To refresh, run `cargo update -p <crate> --precise <version>` on a
 // scratch copy of the verified source and review the diff. Record the
 // changed versions and checksums in updates, and the SHA-256 of the
-// entire resulting Cargo.lock in buildLockSha256. A change to dependencies
-// beyond those fields needs a separate review. CI never resolves versions.
+// entire resulting Cargo.lock in buildLockSha256. A reviewed removal can
+// name one exact dependency of this package. CI never resolves versions.
 export function reviewedToolLock(original, pin) {
   if (sha256(original) !== pin.lockSha256) throw new Error("Unexpected upstream Cargo.lock");
   const pending = new Map(Object.entries(pin.updates));
   const updated = original.toString("utf8").replace(
-    /^(name = "([^"]+)"\nversion = ")([^"]+)("\nsource = "registry\+[^"]+"\nchecksum = ")[0-9a-f]{64}"$/gm,
-    (line, start, name, version, middle) => {
+    /^(name = "([^"]+)"\nversion = ")([^"]+)("\nsource = "registry\+[^"]+"\nchecksum = ")[0-9a-f]{64}"(\ndependencies = \[\n(?: "[^"\n]+",\n)*\])?$/gm,
+    (line, start, name, version, middle, dependencies = "") => {
       const change = pending.get(name);
       if (!change || change.from !== version) return line;
+      if (Object.hasOwn(change, "removeDependency")) {
+        // tiny_http 0.12.2 makes log optional. Leave other packages' log
+        // entries alone, and reject absent, ambiguous or qualified matches.
+        const dep = change.removeDependency;
+        const entry = `\n "${dep}",`;
+        if (typeof dep !== "string" || !/^[A-Za-z0-9_-]+$/.test(dep) || dependencies.split(entry).length !== 2) {
+          throw new Error(`Unexpected dependency removal for ${name} ${version}`);
+        }
+        dependencies = dependencies.replace(entry, "");
+      }
       pending.delete(name);
-      return `${start}${change.to}${middle}${change.checksum}"`;
+      return `${start}${change.to}${middle}${change.checksum}"${dependencies}`;
     }
   );
   if (pending.size) throw new Error(`Missing locked dependency: ${[...pending.keys()].join(", ")}`);

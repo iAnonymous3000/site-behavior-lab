@@ -37,7 +37,7 @@ const helpers = nativeImport<Helpers>(pathToFileURL(path.join(root, "scripts", "
 type RustToolSource = {
   reviewedToolLock(original: Buffer, pin: {
     lockSha256: string; buildLockSha256: string;
-    updates: Record<string, { from: string; to: string; checksum: string }>;
+    updates: Record<string, { from: string; to: string; checksum: string; removeDependency?: string }>;
   }): string;
 };
 const source = (file: string): string => readFileSync(path.join(root, file), "utf8");
@@ -235,6 +235,29 @@ test("the tool lock accepts only the pinned input, selected versions and exact r
   assert.throws(() => reviewedToolLock(bytes, { ...pin, updates: {
     sample: { ...pin.updates.sample, checksum: "d".repeat(64) }
   } }), /build Cargo.lock/);
+});
+
+test("a reviewed dependency removal is unique and confined to the selected tool package and version", async () => {
+  const { reviewedToolLock } = await nativeImport<RustToolSource>(pathToFileURL(path.join(root, "scripts", "rust-tool-source.mjs")).href);
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+  const entry = (v: string, digit: string, deps: string[]) => [
+    "[[package]]", 'name = "sample"', `version = "${v}"`, 'source = "registry+https://example.com"',
+    `checksum = "${digit.repeat(64)}"`, "dependencies = [", ...deps.map(d => ` "${d}",`), "]", "", ""
+  ].join("\n");
+  const other = entry("2.0.0", "a", ["log"]);
+  const updated = entry("1.2.3", "c", ["logger"]) + other;
+  const review = (deps: string[], removeDependency: string) => {
+    const original = entry("1.2.2", "b", deps) + other;
+    return reviewedToolLock(Buffer.from(original), {
+      lockSha256: digest(original), buildLockSha256: digest(updated),
+      updates: { sample: { from: "1.2.2", to: "1.2.3", checksum: "c".repeat(64), removeDependency } }
+    });
+  };
+  assert.equal(review(["logger", "log"], "log"), updated);
+  assert.throws(() => review(["logger"], "log"), /dependency removal/);
+  assert.throws(() => review(["log", "log"], "log"), /dependency removal/);
+  assert.throws(() => review(["log 0.4.0"], "log"), /dependency removal/);
+  assert.throws(() => review(["logger", "log"], "logger"), /build Cargo.lock/);
 });
 
 test("the compiler's archives are read from one unambiguous manifest section each", async () => {
