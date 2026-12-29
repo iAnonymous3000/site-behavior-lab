@@ -242,6 +242,19 @@ test("Shields retains list line numbers and separates strict matches from redire
   assert.equal(check("ad.example/exempt", "script").shouldBlockAggressive, false);
 });
 
+test("a rule that also names popups applies to its other request types only", () => {
+  const engine = syntheticEngine([
+    "||both.example^$script,popup", "||only.example^$popup", "||plain.example^$script",
+    "@@||plain.example/open$popup"
+  ].join("\n"), { debug: true });
+  const blocks = (host: string, type: string) =>
+    checkAdblockDetailed(engine, `https://${host}`, "https://shop.example/", type).shouldBlockStandard;
+  assert.equal(blocks("both.example/a", "script"), true);
+  assert.equal(blocks("both.example/a", "image"), false);
+  for (const type of ["script", "document", "subdocument"]) assert.equal(blocks("only.example/a", type), false, type);
+  assert.equal(blocks("plain.example/open", "script"), true);
+});
+
 test("$to= restricts a script rule to the destination domain and honors excluded subdomains", () => {
   const rule = "/probe.js|$script,to=example.org|~assets.example.org";
   const engine = syntheticEngine(rule, { debug: true });

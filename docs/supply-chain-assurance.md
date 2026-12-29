@@ -370,6 +370,9 @@ clean builds of adblock-rust 0.13.11. Both matched the four vendored files.
 The Rust suffix dataset stays at `psl` 2.1.277. These builds do not establish
 reproducibility on every host.
 
+The [December 29 engine review](toolchain-review-2026-12-29.md) covers the
+move to adblock-rust 0.14.0 on Linux x64.
+
 Earlier wasm-pack builds could resolve a different walrus when installing
 wasm-bindgen, and could skip wasm-opt when its cache was empty. The pinned
 build checks the CLI build lock and invokes the verified wasm-opt directly.
