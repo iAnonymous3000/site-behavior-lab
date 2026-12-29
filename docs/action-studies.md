@@ -19,6 +19,32 @@ removing a single history item and deleting site data do different things.
 Clearing a shared browser can erase someone else's preferences. A choice
 stored in a cookie may need to be set again.
 
+### Check whether the task worked
+
+Each guide has a `finish` question for the reader to check on their device.
+Use `yes` for when to stop and `no` when the task failed or the reader
+is unsure. Include the recovery step with any suggested change. For example,
+if one trusted site needs a temporary playback exception, remove the
+exception and verify protection even if the video did not play. A video
+starting is only part of that task.
+
+The site's two expandable answers work without JavaScript. No choice is
+submitted. For follow-up help, use `privateCheck` and the example symptom
+in `finish.example` to illustrate how little information is needed.
+Do not ask anyone to attach a screenshot, name a cookie, paste an address
+or upload a log. Examples are invented. They cannot establish what the
+person did or what their browser shows.
+
+Use `browser_controls` with a listed goal, such as
+`{"goal":"site_reset"}`, to return the matching advice and just that
+synthetic test. Look at `localChecks.cases[0].rows` in the linked source
+to check the procedures, including what was lost. Calling the tool with
+no arguments still returns all the tests and the separate reading study.
+For untested goals, use `privacy_steps` for advice alone. Neither tool
+reads a person's browser or changes a setting.
+
+### Use advice alongside a site measurement
+
 The optional `guidance` array in a site or activity result is separate
 from the findings. Each entry puts a short `checklist` next to the risk.
 The same checklist appears alongside relevant studies in the activity

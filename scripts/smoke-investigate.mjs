@@ -378,6 +378,7 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     await checklist.getByText("Privacy checklist · Keep a cookie refusal in place").press("Enter");
     assert.equal(await checklist.locator("ol li").count(), 3);
     assert.ok(await checklist.getByText(/Reopen the page and check/).isVisible());
+    assert.ok(await checklist.getByText(/Reject optional uses again/).isVisible());
     assert.match(await checklist.getByRole("link", { name: "See limits, checks and sources" }).getAttribute("href"), /#cookie_choice$/);
     await checkAccessibility(page, "mobile activity library");
     await page.getByRole("link", { name: "Practical privacy steps", exact: true }).click();
@@ -388,6 +389,14 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     await page.waitForURL("**/investigate/privacy-steps/#repeat_ads");
     const advice = page.locator("#repeat_ads");
     assert.ok(await advice.getByText(/recheck any cookie-based opt-out/).isVisible());
+    const check = advice.getByRole("group", { name: /hide the ad and keep/ });
+    await check.getByText("Yes · What to keep", { exact: true }).press("Enter");
+    assert.ok(await check.getByText(/Another copy of the ad/).isVisible());
+    await check.getByText("No or unsure · What to try", { exact: true }).press("Enter");
+    assert.equal(await check.getByText(/Another copy of the ad/).isVisible(), false);
+    assert.ok(await check.getByText(/renew lost opt-outs/).isVisible());
+    assert.ok(await check.getByText(/An ad repeats/).isVisible());
+    assert.equal(await check.locator("input, textarea, form").count(), 0);
     await advice.getByText("What happened in our browser test?", { exact: true }).press("Enter");
     await advice.getByRole("link", { name: "Read both rounds (JSON)" }).waitFor();
     assert.ok(await advice.getByText(/did not test ad delivery/).isVisible());
@@ -402,6 +411,12 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     await page.waitForURL("**/investigate/privacy-steps/#keep_opt_out");
     const optOut = page.locator("#keep_opt_out");
     assert.ok(await optOut.getByText(/set any missing opt-out again/).isVisible());
+    await optOut.getByText("No or unsure · What to try", { exact: true }).press("Enter");
+    assert.ok(await optOut.getByText(/describe only what changed/).isVisible());
+    assert.ok(await check.getByText(/An ad repeats/).isVisible());
+    const lesson = page.locator("#broken_page");
+    await lesson.getByText("No or unsure · What to try", { exact: true }).press("Enter");
+    assert.ok(await lesson.getByText(/Restore protection even if playback failed/).isVisible());
     await optOut.getByText("What happened in our browser test?", { exact: true }).press("Enter");
     assert.ok(await optOut.getByText(/Setting it again restored it/).isVisible());
     await page.setViewportSize({ width: 1280, height: 960 });

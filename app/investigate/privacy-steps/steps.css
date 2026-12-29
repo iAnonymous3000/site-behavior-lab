@@ -50,6 +50,33 @@
   margin-top: 22px;
 }
 
+.da.da.da .privacy-steps .result-check {
+  margin-block: 24px;
+  padding: clamp(14px, 3vw, 22px);
+  background: var(--a-bench);
+}
+
+.da.da.da .privacy-steps .result-check h3 {
+  margin: 0 0 12px;
+}
+
+.da.da.da .privacy-steps .result-check details {
+  margin: 0;
+  border-top: 1px solid var(--a-rule);
+}
+
+.da.da.da .privacy-steps .result-check summary {
+  width: 100%;
+  min-height: 44px;
+  padding-block: 11px;
+  font-weight: 600;
+}
+
+.da.da.da .privacy-steps .result-check p,
+.da.da.da .privacy-steps .result-check blockquote {
+  margin-block: 0 14px;
+}
+
 .da.da.da .privacy-steps .browser-check {
   border-block: 1px solid var(--a-rule);
   padding-block: 14px;

@@ -80,6 +80,9 @@ function RecordDetails({ study: s }: { study: Study }) {
       <summary>Privacy checklist · {advice.title}</summary>
       <p>{advice.risk}</p>
       <ol>{advice.checklist.map(item => <li key={item}>{item}</li>)}</ol>
+      <p><strong>{advice.finish.question}</strong></p>
+      <p>No or unsure · {advice.finish.no}</p>
+      <p>{advice.privateCheck}</p>
       <p><a href={sitePagesBasePath() + stepsPath + "#" + advice.goal}>See limits, checks and sources</a></p>
     </details>}
     {s.rows && <details><summary>Check the source rows</summary>

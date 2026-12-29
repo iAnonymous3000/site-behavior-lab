@@ -71,14 +71,17 @@ export default function AgentsPage() {
             <li>Use <code>check_action</code> with a domain and activity to check{" "}
               <a href={base + "/investigate/actions/"}>cookie choices, searches, forms and other actions</a>.
               Cite the original publisher and the step they tested. Separate outside research and operator statements from Lab visits.</li>
-            <li>Use <code>browser_controls</code> with no arguments to see{" "}
+            <li>Use <code>browser_controls</code> with a goal such as <code>site_reset</code> for one tested task,
+              or with no arguments to see{" "}
               <a href={base + "/investigate/actions/#reading-history"}>what stayed on a shared computer</a> after
               closing a tab or clearing browser data. The reading experiment used the Lab’s own pages.
               The separate <code>localChecks</code> use synthetic pages to test data loss and recovery.</li>
             <li>For <a href={base + "/investigate/privacy-steps/"}>practical privacy steps</a>, use{" "}
               <code>privacy_steps</code> with one goal such as <code>shared_history</code> or <code>keep_opt_out</code>.
               Search can also return guides. Use their IDs with <code>fetch</code> for the steps and sources.
-              Keep screenshots, network logs and personal details private. Check <code>sourceUpdates</code> for later
+              Use <code>finish</code> to check the result locally and restore lost choices or protections.
+              Offer the example symptom in words. Keep screenshots, network logs and personal details private.
+              Check <code>sourceUpdates</code> for later
               corrections. Keep <code>guidance</code> separate from measured results.</li>
             <li>Use <code>compare</code> with <code>consent</code>, <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>

@@ -2199,6 +2199,8 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
   for (const [i, step] of reviews.privacySteps.entries()) {
     if (step.kind !== "guidance" || step.goal !== goals[i] || step.url !== "https://sitebehavior.org" + stepsPath + "#" + step.goal ||
         !stepsPage.includes('id="' + step.goal + '"') || !stepsPage.includes('href="#' + step.goal + '"') ||
+        !step.finish || !stepsPage.includes(step.privateCheck) ||
+        ["question", "yes", "no", "example"].some(key => !step.finish[key] || !stepsPage.includes(step.finish[key])) ||
         step.sources.some(s => !stepsPage.includes('href="' + s.url.replaceAll("&", "&amp;") + '"'))) {
       fail("missing privacy task or source for " + step.goal);
     }

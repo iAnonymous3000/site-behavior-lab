@@ -15,6 +15,26 @@ export const metadata = publicPageMetadata({
 
 const steps = privacyGoals.map(privacyStep);
 
+// Native disclosures keep the choice on this page. No sign-in, form,
+// site address, browser access or client-side state is needed.
+function ResultCheck({ step }: { step: typeof steps[number] }) {
+  const { finish, goal } = step;
+  const name = goal + "-result";
+  return <div className="result-check" role="group" aria-labelledby={name}>
+    <h3 id={name}>{finish.question}</h3>
+    <details name={name}>
+      <summary>Yes · What to keep</summary>
+      <p>{finish.yes}</p>
+    </details>
+    <details name={name}>
+      <summary>No or unsure · What to try</summary>
+      <p>{finish.no}</p>
+      <p>{step.privateCheck}</p>
+      <blockquote><strong>Example</strong> · {finish.example}</blockquote>
+    </details>
+  </div>;
+}
+
 function BrowserCheck({ goal }: { goal: typeof steps[number]["goal"] }) {
   const test = localChecks.cases.find(c => c.goal === goal);
   if (!test) return null;
@@ -35,8 +55,8 @@ export default function PrivacyStepsPage() {
       <header className="legal-header" id="tasks">
         <p className="eyebrow">Practical privacy · Reviewed <time dateTime={stepsReviewed}>{stepsReviewed}</time></p>
         <h1>Before you change a setting</h1>
-        <p>Choose a task to see what to try first, what you could lose and how to check the result.
-          Keep screenshots, browsing history and account details on your device.</p>
+        <p>Choose a task, try the steps and check the result. Open the answer that fits.
+          Your choice stays on this page. You never need to send a screenshot or log.</p>
         <nav aria-label="Choose a privacy task">
           <ol>{steps.map(s => <li key={s.goal}><a href={"#" + s.goal}>{s.title}</a></li>)}</ol>
         </nav>
@@ -48,8 +68,9 @@ export default function PrivacyStepsPage() {
         <dl>
           <dt>Try this first</dt><dd>{s.first}</dd>
           <dt>Check the result</dt><dd>{s.check}</dd>
-          <dt>What this leaves open</dt><dd>{s.limit}</dd>
         </dl>
+        <ResultCheck step={s} />
+        <p><strong>Limits</strong> · {s.limit}</p>
         <BrowserCheck goal={s.goal} />
         <details>
           <summary>Sources for this advice</summary>

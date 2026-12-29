@@ -363,6 +363,102 @@ test("lead with recoverable actions and keep diagnostics private on common entry
   assert.equal((await invoke("compare", { domain: "bbc.com", condition: "consent" })).counts.savedStateVerified, false);
 });
 
+test("every task offers a local check, recovery and a safe way to describe a problem", async () => {
+  for (const g of agentIndex().privacySteps) {
+    const guide = await invoke("privacy_steps", { goal: g.goal });
+    const doc = await invoke("fetch", { id: g.id });
+    assert.deepEqual(guide.finish, doc.guidance[0].finish);
+    assert.match(guide.finish.question, /\?$/);
+    for (const field of ["question", "yes", "no", "example"]) {
+      const sentence = guide.finish[field];
+      assert.ok(sentence.length >= 12 && sentence.length <= 200, g.goal + " " + field);
+      assert.ok(doc.text.includes(sentence));
+    }
+    assert.doesNotMatch(guide.finish.example, /(?:https?:|@|\.com\b|upload|screenshot|send me|attach)/i);
+    assert.match(guide.privateCheck, /[Kk]eep.*screenshots.*private/);
+    assert.match(doc.text, /screenshots.*private/);
+  }
+  const history = await invoke("privacy_steps", { goal: "shared_history" });
+  assert.match(history.checklist[0], /[Hh]istory.*only/);
+  assert.match(history.finish.question, /other/);
+  const reset = await invoke("privacy_steps", { goal: "site_reset" });
+  assert.match(reset.checklist.join(" "), /reset.*(restore|reapply).*reopen/i);
+  assert.match(reset.finish.no, /opt-out/);
+  const refusal = await invoke("privacy_steps", { goal: "cookie_choice" });
+  assert.match(refusal.finish.no, /reject.*again/i);
+  const save = await invoke("privacy_steps", { goal: "game_progress" });
+  assert.match(save.finish.no, /original profile/);
+  const lesson = await invoke("privacy_steps", { goal: "broken_page" });
+  assert.match(lesson.checklist[1], /only.*(restore|back on)/i);
+  assert.match(lesson.checklist[2], /check.*(exception|protection)/i);
+  assert.match(lesson.finish.no, /restore.*(even|whether)/i);
+});
+
+test("a task-specific browser control keeps the procedure beside only its own synthetic evidence", async () => {
+  const index = agentIndex();
+  const all = await invoke("browser_controls", {});
+  const spec = tools.find(t => t.name === "browser_controls")!;
+  assert.deepEqual(spec.inputSchema.required, []);
+  assert.deepEqual((spec.inputSchema.properties.goal as { enum: string[] }).enum,
+    index.localChecks.cases.map(c => c.goal));
+  for (const c of all.localChecks.cases) {
+    const focused = await invoke("browser_controls", { goal: c.goal });
+    assert.deepEqual(focused.guidance, [await invoke("privacy_steps", { goal: c.goal })]);
+    assert.deepEqual(focused.localChecks, { ...all.localChecks, cases: [c] });
+    assert.match(focused.scope, /synthetic/i);
+    assert.ok(!("study" in focused) && !("profilesWithOutcome" in focused));
+    assert.ok(JSON.stringify(focused).length < JSON.stringify(all).length / 2);
+  }
+  for (const args of [{ goal: "share_logs" }, { goal: null }, { goal: "__proto__" },
+    { goal: "game_progress", domain: "private-marker" }, { screenshot: "private-marker" }]) {
+    const { result } = await (await post(call("browser_controls", args))).json();
+    assert.equal(result.isError, true);
+    assert.ok(!JSON.stringify(result).includes("private-marker"));
+  }
+});
+
+test("evidence and troubleshooting paths can finish without asking for a capture", async () => {
+  const calls = [
+    call("lookup", { domain: "mozilla.org" }),
+    call("lookup", { domain: "unknown.example.org" }),
+    call("check_action", { domain: "target.com", action: "shopping" }),
+    call("compare", { domain: "mozilla.org", condition: "gpc" }),
+    call("compare", { domain: "bbc.com", condition: "consent" }),
+    call("search", { query: "analytics cookies" }),
+    call("fetch", { id: "withdraw-mozilla" }),
+    call("fetch", { id: "guide-share_logs" }),
+    call("browser_controls", {}),
+    call("browser_controls", { goal: "keep_opt_out" })
+  ];
+  for (const { params } of calls) {
+    const result = await invoke(params.name, params.arguments);
+    assert.match(result.privateCheck, /screenshots.*logs.*private/i);
+    assert.match(result.privateCheck, /describe only/i);
+  }
+});
+
+test("short troubleshooting topics find the right task without steering unrelated searches", async () => {
+  for (const [goal, topics] of Object.entries({
+    shared_history: ["delete one visit", "history on shared laptop", "remove an entry from history"],
+    site_reset: ["reset only this website", "clear data for one site", "reset website data"],
+    keep_opt_out: ["advertising choices", "restore ad choice"],
+    cookie_choice: ["cookie pop up again", "analytics disabled cookies remain", "reject all cookie popup"],
+    game_progress: ["clear website data games", "game level", "game save clear site data"],
+    broken_page: ["lesson will not load", "video not playing", "video stops with tracking protection", "remove tracking protection exception"],
+    share_logs: ["settings screenshot", "cookie screenshot", "upload a browser capture", "share a HAR file", "upload browsing history"],
+    repeat_ads: ["product ads", "gift ads"]
+  })) for (const query of topics) {
+    const result = await invoke("search", { query });
+    assert.equal(result.guidance?.[0]?.goal, goal, query);
+    assert.ok(result.guidance.length <= 2);
+  }
+  for (const query of ["site settings", "upload a photo", "screenshot size", "history books", "analytics tracking",
+    "weather history", "video editing", "video game reviews", "turn off notifications", "newsletter preferences",
+    "delete title from photo", "game level design", "reset site password", "opt out of surveys", "local storage capacity"]) {
+    assert.equal((await invoke("search", { query })).guidance, undefined, query);
+  }
+});
+
 test("optional tasks are bounded on site and activity lookups and cannot change measurements", async () => {
   for (const name of ["lookup", "check_action"]) {
     const base = name === "lookup" ? { domain: "target.com" } : { domain: "target.com", action: "shopping" };

@@ -2,6 +2,7 @@
  * Keep these records out of the visit index, measurement totals and scanner. */
 export const stepsReviewed = "2026-12-29";
 export const stepsPath = "/investigate/privacy-steps/";
+export const privateHelp = "Keep screenshots, logs, cookie details and full addresses private. For help, describe only what changed in words.";
 
 const cookies = { title: "Chrome · Remove one site’s data", url: "https://support.google.com/chrome/answer/95647?hl=en&co=GENIE.Platform%3DDesktop" };
 const privateMode = { title: "Chrome · Incognito limits", url: "https://support.google.com/chrome/answer/95464?co=GENIE.Platform%3DDesktop&hl=en" };
@@ -16,8 +17,14 @@ const steps = {
   shared_history: {
     title: "Remove one visit from history",
     risk: "Deleting cookies leaves page titles in history. Clearing even one hour of browsing data can remove other people’s visits and preferences.",
-    checklist: ["Check which devices sync history.", "Remove only your visit. Leave cookies alone.", "Check History, recent tabs and account activity separately."],
-    first: "In your own profile, check which devices sync history. Open History, find the page and remove only your entry.",
+    checklist: ["Check sync. In History, select only your page.", "Delete that entry. Leave cookies and other visits alone.", "Search History again. Check recently closed tabs separately."],
+    finish: {
+      question: "Is the title gone from History with other visits still there?",
+      yes: "Stop clearing data. Check recent tabs and your own account separately.",
+      no: "Check the browser profile and synced devices. Remove only your matching entry. A wider wipe cannot restore lost visits.",
+      example: "A title still appears in recent tabs after I removed it from History."
+    },
+    first: "Check which devices sync history. In History, search for the page and select only your entry. Delete it there. Avoid the option to clear a whole time range.",
     check: "Search History again. Check recently closed tabs and your account’s recent items. A synced deletion can affect your other devices.",
     limit: "A private window helps with future visits if you close all private windows. It cannot undo an earlier visit or stop ads already selected.",
     sources: [{ title: "Chrome · Delete a history entry", url: "https://support.google.com/chrome/answer/95589?hl=en&co=GENIE.Platform%3DDesktop" }, privateMode, cookies]
@@ -26,6 +33,12 @@ const steps = {
     title: "Limit ads for a product you viewed",
     risk: "Skip clearing browsing data. It can wipe other people’s settings and opt-outs while the ad keeps appearing. Keep the ad and its explanation private. No screenshot is needed.",
     checklist: ["Hide the ad from its menu. Keep screenshots private.", "For a visible title, remove only your history entry.", "Check your store account’s recent items and ad choices."],
+    finish: {
+      question: "Could you hide the ad and keep your existing ad choices?",
+      yes: "Leave site data alone. Another copy of the ad could still appear.",
+      no: "Review the ad platform’s controls and your own store preferences. If you cleared data, renew lost opt-outs and check them again.",
+      example: "An ad repeats after I hide it. My ad preference still shows as off."
+    },
     first: "Use the ad menu to hide or block the ad or advertiser if available. Close shopping tabs and check recent items in your own store account. To hide a page title, remove only your visit from history.",
     check: "Review ad preferences in the account and browser that showed the ad. If you already deleted cookies, recheck any cookie-based opt-out and set it again if missing.",
     limit: "An ad explanation can give clues but cannot prove a store shared a particular item. Shared accounts or inferred interests can also matter. Hiding one ad cannot stop every copy.",
@@ -34,7 +47,13 @@ const steps = {
   keep_opt_out: {
     title: "Keep an advertising opt-out",
     risk: "You can leave cookies alone after opting out. Clearing them can remove a choice saved in this browser.",
-    checklist: ["Leave a working opt-out in place.", "After clearing cookies, renew any missing choice.", "Reopen settings in the same profile to confirm."],
+    checklist: ["Leave a working opt-out and its cookies in place.", "If already cleared, renew any missing choice.", "Reopen settings in the same profile. Check the choice privately."],
+    finish: {
+      question: "Does the opt-out still show after you reopen settings in this profile?",
+      yes: "Stop here. Keep the saved choice and browser protection in place.",
+      no: "Set the opt-out again and reopen settings. If it still will not save, check for a supported account option. Avoid weakening protection across sites.",
+      example: "The opt-out switches back when I reopen settings in the same profile."
+    },
     first: "Reopen the privacy or ad settings in the same browser profile. If the opt-out still shows and you have no other reason to reset the site, stop here.",
     check: "If you already cleared data, set any missing opt-out again, then reopen the settings to confirm it stuck. Check other devices and account settings separately.",
     limit: "Blocking cookies can prevent some tools from saving a choice. Keep protections on. Check for account or browser signal options the site supports. A choice about ads cannot recall information already shared.",
@@ -42,9 +61,15 @@ const steps = {
   },
   site_reset: {
     title: "Reset a single site",
-    risk: "A site may keep a setting in local storage or in your account. Deleting all cookies can leave the problem intact and sign you out elsewhere.",
-    checklist: ["Try the site setting and protect saved work first.", "Reset only that site’s data if needed. Keep history.", "Reopen the site and restore missing opt-outs."],
-    first: "Try the site’s own setting first. Before a reset, save work, check game backups and note privacy choices. You may be signed out. If needed, find that site in the browser’s site data settings and remove only its data. Leave browsing history alone.",
+    risk: "A site may keep its theme in local storage or in your account. Even a one-site reset can sign you out and erase that site’s ad choices and local saves.",
+    checklist: ["Try the site’s own setting. Protect saves and note privacy choices.", "If needed, reset only that site, then restore missing opt-outs.", "Reopen settings and verify both the change and your choices."],
+    finish: {
+      question: "Did the setting change and did your privacy choices survive?",
+      yes: "Leave the rest of your browser data alone.",
+      no: "Reapply any missing opt-out and check it again. For a returning theme, check the site account and system appearance before deleting anything else.",
+      example: "One display setting returns after I sign in again."
+    },
+    first: "Try the site’s own setting first. If it works, stop. Otherwise save work, check backups and note which privacy choices to restore. Find the site in the browser’s site data settings. Check what is grouped with it. Remove only that site’s data, keep history and immediately restore missing choices.",
     check: "Reopen the site. Reapply lost privacy choices. If the setting returns after sign-in, check the account and system theme before deleting anything else.",
     limit: "History, site storage and records held by the service are separate. Check what the browser groups together before you confirm.",
     sources: [cookies, deletion]
@@ -52,7 +77,13 @@ const steps = {
   cookie_choice: {
     title: "Keep a cookie refusal in place",
     risk: "Rejecting optional cookies can reduce tracking. It cannot stop every request. Deleting site data or closing a private session can discard the choice.",
-    checklist: ["Reject optional cookies and save.", "Reopen the page and check its privacy settings.", "If the choice is gone, save it again and check automatic clearing."],
+    checklist: ["If asked again, reject optional cookies and save.", "Reopen the page and check its privacy settings in the same profile.", "If the choice is gone, save it again and check automatic clearing."],
+    finish: {
+      question: "Are optional cookies still off when you reopen privacy settings?",
+      yes: "Leave the saved choice in place. An older cookie alone cannot show that collection continued.",
+      no: "Reject optional uses again and save. Reopen in the same profile. Check for automatic clearing or a private session. Keep tracking protection on.",
+      example: "The banner returned after I saved a refusal in the same browser."
+    },
     first: "Reject optional uses and save. Leave browser protections on. If the banner returns, decline again. Avoid erasing the saved choice just to remove old analytics cookies.",
     check: "Close and reopen the page in the same browser profile. Reopen privacy settings and check the optional switches. If the choice is missing, save it again and check for automatic clearing.",
     limit: "A repeated prompt alone does not prove the site ignored you. A saved switch or an old cookie alone cannot establish what was sent.",
@@ -61,7 +92,13 @@ const steps = {
   game_progress: {
     title: "Protect a child’s saved game",
     risk: "Signing out does not prevent all collection. Clearing site data or closing a private session can lose progress saved only in that browser.",
-    checklist: ["Keep the profile that holds existing progress.", "Play with tracking protection on.", "Save a test level and reopen it in the same profile."],
+    checklist: ["Keep the profile with your save. Avoid clearing or private play.", "Use a separate persistent profile for new games, if available.", "Save a test level and reopen it in that profile with protection on."],
+    finish: {
+      question: "Does the saved level return when you reopen the game?",
+      yes: "Keep using that profile. Check for a backup before clearing anything.",
+      no: "Return to the original profile and check the game’s own save or backup options before starting over. A deleted local save may be unrecoverable.",
+      example: "A test level disappears after reopening in the same profile."
+    },
     first: "If progress matters, keep the profile with the existing save. For a new game use a separate, persistent profile if available. Keep tracking protection on and deny unnecessary permissions.",
     check: "Before relying on a save, try an unimportant level, close the game and reopen it in the same profile. Check the game’s save or export options before a reset.",
     limit: "A profile separates browser data but anyone with device access may be able to open it. Deleting a local save cannot recall data already sent.",
@@ -71,6 +108,12 @@ const steps = {
     title: "Read a sensitive page more privately",
     risk: "An article’s title or address can reveal the topic. Keep it and any screenshots private. A homepage test cannot show who received a particular article or identify a reader.",
     checklist: ["Use an unmanaged personal device off work networks and VPNs.", "Enable tracking protection before reading.", "Stay signed out and keep the address private."],
+    finish: {
+      question: "Are you on your own unmanaged device and connection, outside work monitoring?",
+      yes: "Keep protection on. The website can still receive your request.",
+      no: "Wait until you can use a personal device and connection without a work VPN. A private window alone cannot hide a managed device’s activity.",
+      example: "I need to check whether my browser is managed."
+    },
     first: "Before opening it, use a personal, unmanaged device on a personal connection outside any work VPN. Turn on tracking protection and avoid signing in.",
     check: "Check whether the browser is managed. Keep sensitive addresses and network logs private. For local history, use a private window and close all private windows afterward.",
     limit: "The site can still receive the page request. Private browsing cannot hide activity from device monitoring or guarantee that embedded services learn nothing.",
@@ -81,6 +124,12 @@ const steps = {
     title: "Check where your typing goes",
     risk: "Text can leave a browser before you press Enter. A website’s search box and the browser’s address bar can send text to different places.",
     checklist: ["Check the address bar’s search provider.", "Turn off online suggestions and use local spell check.", "Check site suggestions separately using made-up words."],
+    finish: {
+      question: "Do you know which service provides suggestions for this box?",
+      yes: "Keep private terms out of online suggestions. Results and later visits are separate.",
+      no: "Check whether this is the browser address bar or a website’s search field. Use only invented text. Browser settings do not control every website field.",
+      example: "Suggestions appear in a website search box before I submit."
+    },
     first: "Check the address bar’s default search engine. In desktop Chrome, turn off Improve search suggestions to stop sending typed text for those suggestions. Use basic spell check for local spelling suggestions.",
     check: "Check the actual box you plan to use. A site can run its own suggestions. Avoid typing private details just to test it.",
     limit: "A search, a sponsored click and a later page load are separate events. Contact with another service on a result page does not establish that it received the query.",
@@ -89,10 +138,16 @@ const steps = {
   },
   broken_page: {
     title: "Fix a video or lesson that will not load",
-    risk: "Turning off protection everywhere exposes unrelated browsing. A playback failure alone does not identify the cause.",
-    checklist: ["Test playback and progress with protection on.", "If needed, try a temporary exception for that trusted site.", "Retry the lesson, then remove the exception."],
-    first: "Keep protection on and try the actual task, including playback and saving progress. Check the connection and browser version. On a managed device, ask the administrator before changing a setting.",
-    check: "On your own device, try a temporary exception only for the trusted site that failed. Reload and retest the same task, then restore protection and check again.",
+    risk: "An exception can stay on after you close the tab. Keep protection on everywhere else. A playback failure alone does not identify the cause.",
+    checklist: ["Try the lesson with protection on. Check playback and saved progress.", "If needed, allow only this trusted site, test, then restore protection.", "Check that the exception is gone, even if the video still fails."],
+    finish: {
+      question: "Did the lesson play and is tracking protection back on?",
+      yes: "Keep protection on. Check that your progress was saved.",
+      no: "Restore protection even if playback failed. Reopen the site’s protection controls to verify. If playback requires an exception, ask for a supported player or another format.",
+      example: "The video only plays with a site exception. I turned protection back on."
+    },
+    first: "Check the connection and browser version. Try playback and saving progress with protection on. On a managed device, ask the administrator before changing a setting.",
+    check: "On your own device, if needed, make an exception only for the trusted site. Reload and test playback. Remove the exception as soon as you finish or if it fails. In Firefox, open the shield, turn protection back on and verify it is active.",
     limit: "An exception can allow trackers on that site. Remove it if it did not help. A blocker cannot replace child safety settings.",
     sources: [protection, tracking]
   },
@@ -100,6 +155,12 @@ const steps = {
     title: "Use a website instead of an app",
     risk: "Switching to the website does not stop tracking. It can reduce app access. The service can still see requests, viewing and account activity.",
     checklist: ["Stay signed out where possible.", "Block unnecessary site permissions.", "Check the installed app’s access separately."],
+    finish: {
+      question: "Have you checked permissions for both the site and any installed app?",
+      yes: "Keep only necessary access. Viewing and account activity can still be visible to the service.",
+      no: "Review browser site settings and device app permissions separately. Remove access you do not need and check that essential features still work.",
+      example: "A permission is off in the browser but still enabled in the app."
+    },
     first: "Stay signed out where possible. Deny unnecessary site permissions such as location, camera and microphone. Keep tracker blocking enabled.",
     check: "Review the site’s permissions in the browser and the installed app’s permissions separately. Using the site does not revoke the app’s existing access.",
     limit: "Private browsing still lets the service observe activity during the session. Comparing actual collection requires comparable tests of both versions.",
@@ -109,6 +170,12 @@ const steps = {
     title: "Get a forecast without precise location",
     risk: "A location permission can be broader than a forecast needs. Changing apps or permissions can also affect timely local warnings.",
     checklist: ["Keep a working warning channel.", "Try a city instead of precise location.", "Check the area covered before removing an app."],
+    finish: {
+      question: "Do you have a working source of the warnings you need for this area?",
+      yes: "Keep that channel available when using a city forecast.",
+      no: "Keep your current alerts until you confirm a replacement covers the area and the hazards you rely on. A bookmark alone cannot do that.",
+      example: "I can see a forecast but need to check which alerts will still arrive."
+    },
     first: "Try a nearby city or general area instead of granting precise or background location. Confirm the forecast covers the right area.",
     check: "Before removing an app, check which alerts you rely on and keep a working warning channel. In the US, check Wireless Emergency Alerts and local warning options.",
     limit: "A forecast bookmark cannot replace push warnings. Emergency alerts cover selected threats. The website can still see a network address and the area you enter.",
@@ -118,7 +185,13 @@ const steps = {
   share_logs: {
     title: "Get help without sharing a private log",
     risk: "Do not upload a screenshot or network log for a public diagnosis. A log can contain account details, page addresses, form data and cookies. Even a sanitized export may retain revealing content.",
-    checklist: ["Keep the file and screenshots on your device.", "Describe the symptom with a made-up example.", "Leave out addresses, account details and values."],
+    checklist: ["Keep logs and screenshots on your device, even after filtering.", "Describe the symptom with a made-up example.", "Leave out addresses, account details and values."],
+    finish: {
+      question: "Can you describe the problem without showing private details or a file?",
+      yes: "Use that description alone. Keep the original recording on your device.",
+      no: "Skip the upload. Reproduce the symptom with invented data if possible, or ask how to check it locally. Leave out cookie names and values.",
+      example: "I saw a blocked request after I changed a setting. What can I check locally?"
+    },
     first: "Keep raw logs, full URLs and screenshots on your device. Describe the symptom and the type of request in words. Use a made-up example if needed.",
     check: "Review your description locally. Leave out private domains, paths, search terms, personal identifiers, headers and values. If unsure, leave the detail out.",
     limit: "Removing a few sensitive headers cannot make a recording safe to post. A list of hosts alone cannot prove what was shared.",
@@ -130,34 +203,61 @@ export type PrivacyGoal = keyof typeof steps;
 export const privacyGoals = Object.keys(steps) as PrivacyGoal[];
 
 export function privacyStep(goal: PrivacyGoal) {
-  return { kind: "guidance" as const, goal, id: "guide-" + goal, ...steps[goal], reviewed: stepsReviewed,
+  return { kind: "guidance" as const, goal, id: "guide-" + goal, privateCheck: privateHelp,
+    ...steps[goal], reviewed: stepsReviewed,
     url: "https://sitebehavior.org" + stepsPath + "#" + goal };
 }
 
 // Match tasks separately from the evidence. Never return the query
 // or turn advice into evidence of how any particular website behaves.
-const topics: Record<PrivacyGoal, RegExp> = {
-  shared_history: /\b((?:browsing|browser|page) history|history (?:entry|items?|titles?|sync)|page title|recently closed|hide (?:a )?visit)\b/,
-  repeat_ads: /\b(retargeting|remarketing|targeted ads|personalized ads|repeat(?:ed)? ads|ads after shopping|ad (?:privacy|preferences|explanation)|(?:hide|block|seeing|limit|stop) (?:an? |the )?ads?)\b/,
-  keep_opt_out: /\b(opt(?:ed)? ?outs?|ad choices|adchoices)\b/,
-  site_reset: /\b(dark mode|reset (?:a |one |this )?site|site data|local storage|saved settings)\b/,
-  cookie_choice: /\b((?:reject(?:ing|ed)?|declin(?:e|ed|ing)|turn(?:ed|ing)? down|refus(?:e|ed|ing)) (?:all |optional )?cookies|cookie (?:banners?|prompts?|choices?|consent|refusal|rejection|preferences?)|consent (?:banner|preference))\b/,
-  game_progress: /\b(saved? games?|game (?:saves?|data|progress)|browser games?|play(?:ing)? games?|saved progress|gameplay)\b/,
-  private_reading: /\b(private reading|(?:sensitive|medical|health) (?:pages?|articles?|topics?|sites?)|read(?:ing)? (?:an? )?article|work (?:device|computer|network)|employer monitoring)\b/,
-  search_text: /\b(typed text|typing|before (?:enter|submission|submitting)|address bar|auto ?complete|search (?:box|suggestions)|spell ?check)\b/,
-  broken_page: /\b((?:broken|blocked|blocking|school|homework|lesson) (?:player|lesson|videos?)|(?:video|lesson) (?:playback|blocked|won t (?:play|load)|stopped working)|blocker (?:breaks|broke)|ad blocker (?:for|on) (?:school|lessons?))\b/,
-  app_or_web: /\b(app (?:vs|versus|or|instead of) (?:the )?(?:web|website|browser)|(?:browser|web|website) (?:vs|versus|or|instead of) (?:an? |the )?app|app (?:permissions|tracking))\b/,
-  location: /\b(precise location|background location|location permissions?|weather (?:apps?|alerts?|forecast)|forecast location)\b/,
-  share_logs: /\b((?:share|send|post|upload) (?:a |my )?(?:screenshots?|har|browser history)|(?:ad|network) screenshots?|network (?:logs?|capture)|har (?:file|export|upload))\b/
+// Keep the object and the operation distinct. For example, "video" or
+// "screenshot" alone is not a playback or disclosure problem.
+const topics: Record<PrivacyGoal, (topic: string) => boolean> = {
+  shared_history: t =>
+    /\b((?:browsing|browser|page|tab) history|history (?:entry|items?|titles?|sync|on (?:a )?shared)|page title|recently closed|closed tabs?)\b/.test(t) ||
+    (/\bvisits?\b/.test(t) && /\b(delete|remove|hide)\b/.test(t)) ||
+    (/\b(entries|entry|title)\b/.test(t) && /\bhistory\b/.test(t)),
+  repeat_ads: t =>
+    /\b(retargeting|remarketing|ad (?:privacy|preferences|explanation))\b/.test(t) ||
+    (/\b(ads?|adverts?|advertiser)\b/.test(t) &&
+      /\b(product|gift|shopping|order|targeted|personalized|repeat(?:ed)?|appearing|hide|block|seeing|limit|stop)\b/.test(t)),
+  keep_opt_out: t => /\b(opt(?:ed)? ?outs?|(?:ad|advertising) choices?|adchoices|ad preferences off)\b/.test(t),
+  site_reset: t =>
+    /\b(dark mode|saved settings|(?:web)?site (?:data|remembers settings))\b/.test(t) ||
+    (/\blocal storage\b/.test(t) && !/\b(capacity|disk space)\b/.test(t)) ||
+    (/\btheme\b/.test(t) && /\b(browser|(?:web)?site|remembered|stuck)\b/.test(t)) ||
+    (/\b(?:web)?site\b/.test(t) && /\b(reset|forget|clear data|delete data|remove data)\b/.test(t) &&
+      !/\b(password|account|bookmarks?)\b/.test(t)),
+  cookie_choice: t =>
+    /\b(cookie (?:banners?|prompts?|pop ?ups?|choices?|consent|refusal|rejection|preferences?)|consent (?:banner|preference|prompt))\b/.test(t) ||
+    (/\bcookies?\b/.test(t) && (/\b(reject(?:ing|ed)?|declin(?:e|ed|ing)|turn(?:ed|ing)? down|refus(?:e|ed|ing)|asking again|keeps asking)\b/.test(t) ||
+      (/\banalytics\b/.test(t) && /\b(disabled|off|remain|after)\b/.test(t)))),
+  game_progress: t =>
+    /\b(saved? games?|game (?:saves?|data|progress)|browser games?|play(?:ing)? games?|saved progress|gameplay)\b/.test(t) ||
+    (/\bgames?\b/.test(t) && /\b(levels?|(?:web)?site data|private (?:session|browsing|window)|incognito)\b/.test(t) &&
+      !/\b(design|designing)\b/.test(t)),
+  private_reading: t => /\b(private reading|(?:sensitive|medical|health) (?:pages?|articles?|topics?|sites?)|read(?:ing)? (?:an? )?article|work (?:device|computer|network)|employer monitoring)\b/.test(t),
+  search_text: t => /\b(typed text|typing|before (?:enter|submission|submitting)|address bar|auto ?complete|search (?:box|suggestions)|spell ?check)\b/.test(t),
+  broken_page: t =>
+    /\b(blocker (?:breaks|broke)|ad blocker (?:for|on) (?:school|lessons?)|tracking protection exceptions?|turn (?:tracking )?protection back on|lesson (?:player|playback|videos?))\b/.test(t) ||
+    (/\b(videos?|lessons?|player|playback|streaming)\b/.test(t) &&
+      /\b(broken|blocked|blocking|school|homework|video playback|tracking protection|restore protection|exception|stopped working|(?:won t|will not|can t) (?:play|load)|not (?:playing|loading))\b/.test(t)),
+  app_or_web: t => /\b(app (?:vs|versus|or|instead of) (?:the )?(?:web|website|browser)|(?:browser|web|website) (?:vs|versus|or|instead of) (?:an? |the )?app|app (?:permissions|tracking))\b/.test(t),
+  location: t => /\b(precise location|background location|location permissions?|weather (?:apps?|alerts?|forecast)|forecast location)\b/.test(t),
+  share_logs: t =>
+    /\bnetwork (?:logs?|capture)\b/.test(t) ||
+    (/\b(har|screenshots?|browser capture|brows(?:er|ing) history)\b/.test(t) &&
+      /\b(shar(?:e|ing)|send|post|upload|redact|safe|sanitized|export)\b/.test(t)) ||
+    /\b(har file|(?:ad|network|cookies?|settings) screenshots?)\b/.test(t)
 };
 
 export function matchingGoals(terms: string, siteScoped: boolean) {
   const phrase = terms.toLowerCase().replace(/[^a-z0-9]+/g, " ");
-  const found = new Set(privacyGoals.filter(goal => topics[goal].test(phrase)));
+  const found = new Set(privacyGoals.filter(goal => topics[goal](phrase)));
   if (found.has("keep_opt_out")) {
     const analytics = /\banalytics\b/.test(phrase);
     if (analytics) found.add("cookie_choice");
-    if ((analytics || /\b(newsletters?|emails?|mailing list)\b/.test(phrase)) &&
+    if ((analytics || /\b(newsletters?|emails?|mailing list|surveys?)\b/.test(phrase)) &&
         !/\b(ads?|advertising|adchoices)\b/.test(phrase)) found.delete("keep_opt_out");
   }
   // A broad cleanup question is not a request to reset a particular site.
@@ -168,6 +268,6 @@ export function matchingGoals(terms: string, siteScoped: boolean) {
   }
   if (!found.size && siteScoped && /\barticles?\b/.test(phrase)) found.add("private_reading");
   // Prioritize risks that would be hard to undo when two tasks overlap.
-  const first: PrivacyGoal[] = ["share_logs", "keep_opt_out", "game_progress", "cookie_choice", "site_reset"];
+  const first: PrivacyGoal[] = ["share_logs", "keep_opt_out", "game_progress", "cookie_choice", "shared_history", "site_reset"];
   return [...new Set([...first, ...found])].filter(goal => found.has(goal)).slice(0, 2);
 }
