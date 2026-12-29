@@ -86,11 +86,14 @@ export default function AgentsPage() {
             <li>Use <code>compare</code> with <code>consent</code>, <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
             <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}
-              <code>refusal</code>, <code>policy</code> or <code>markers</code>. The link opens a review page.
+              <code>refusal</code>, <code>policy</code> or <code>markers</code>. It returns a link to preview
+              a draft plan. It does not save or submit the plan.
               A person must enter the domain, review the checks and authorize the visits.</li>
           </ol>
           <p>Check your answer against the <a href={base + "/investigate/cases/cdc/#cdc-disclosure"}>CDC review</a>.
             Each query uses a published snapshot. The connector cannot start visits, open private cases or retrieve arbitrary URLs.</p>
+          <p>Using the connector in an assistant? See the <a href={base + "/plugin/support/"}>plugin help page</a>,{" "}
+            <a href={base + "/plugin/privacy/"}>privacy notice</a> and <a href={base + "/plugin/terms/"}>terms of use</a>.</p>
           <h3 id="collection">Count across the collection</h3>
           <p>Use <code>coverage</code> to list every current baseline, date and available check.
             Use <code>aggregate</code> for a count, such as how many visits supported a GPC comparison.

@@ -6,7 +6,7 @@ import { dispatch, MCP_BYTES } from "./mcp-rpc";
 import { parseStrictJson } from "../../strict-json";
 import { instructions, readPublicTool, tools } from "./catalog";
 
-const serverInfo = { name: "site-behavior-lab", version: "1.6.0", title: "Site Behavior Lab" };
+const serverInfo = { name: "site-behavior-lab", version: "1.6.1", title: "Site Behavior Lab" };
 const origins = new Set(["https://sitebehavior.org", "https://scan.sitebehavior.org", "https://chatgpt.com", "https://claude.ai"]);
 
 export async function publicMcp(request: Request): Promise<Response> {

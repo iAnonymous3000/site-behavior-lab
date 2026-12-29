@@ -1,0 +1,25 @@
+name: Plugin help
+description: Get help with the Site Behavior Lab plugin using a made-up example.
+title: "[Plugin] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This question and your GitHub username will be public.**
+        [Report a privacy or security incident privately](https://github.com/iAnonymous3000/site-behavior-lab/security/advisories/new).
+        For a disputed finding, use the [corrections process](https://sitebehavior.org/corrections/).
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you need help with?
+      description: Use a made-up example. Leave out links, files, chat transcripts, screenshots, cookies, logs and personal information.
+      placeholder: I asked about keeping an ad opt-out. How can I tell which browser the example used?
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before posting
+      options:
+        - label: My question is safe to share publicly.
+          required: true

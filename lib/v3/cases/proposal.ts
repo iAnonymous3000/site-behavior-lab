@@ -21,7 +21,9 @@ export function proposal(topic: unknown) {
   };
 }
 export const proposalTool = {
-  name: "propose", description: "Suggest one bounded investigation for human review. No site, credentials, authorization or action. Show the user the review link.",
+  name: "propose", description: "Return a draft test plan and a link for the user to review. This tool does not submit or save a plan, authorize a visit or contact a website. Show the review link.",
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  inputSchema: { type: "object", properties: { topic: { type: "string", enum: topics } }, required: ["topic"], additionalProperties: false }
+  inputSchema: { type: "object", properties: { topic: { type: "string", enum: topics,
+    description: "Use signals for privacy signals, refusal for rejecting cookies, policy for comparing a notice with observations, or markers for tracing a synthetic test value."
+  } }, required: ["topic"], additionalProperties: false }
 };

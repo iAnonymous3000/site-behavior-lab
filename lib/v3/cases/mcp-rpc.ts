@@ -81,8 +81,14 @@ export function dispatch(service: ReadService, body: unknown, input?: Headers): 
   // arrays and scalars are invalid, and each tool checks its own fields.
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!isRecord(args)) return invalid();
-  const result = service.call(name, args);
-  if (result.error !== undefined) return ok({ isError: true, content: [{ type: "text", text: result.error }] });
-  return ok({ content: [{ type: "text", text: JSON.stringify(result.data) }],
-    structuredContent: result.data, isError: false });
+  try {
+    const result = service.call(name, args);
+    if (result.error !== undefined) return ok({ isError: true, content: [{ type: "text", text: result.error }] });
+    return ok({ content: [{ type: "text", text: JSON.stringify(result.data) }],
+      structuredContent: result.data, isError: false });
+  } catch {
+    // A reader or serializer can include the input in its exception message.
+    // Keep the request ID for the caller without logging or returning that detail.
+    return error(-32603, "Internal error", 500);
+  }
 }
