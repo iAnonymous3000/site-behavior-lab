@@ -556,6 +556,9 @@ const HISTORICAL_NODE_V37_METHODOLOGY = "shields-request-context-v2-adblock-rust
 
 const HISTORICAL_NODE_V39_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
 const HISTORICAL_NODE_V39_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
+// v40 under the December 21 lists. The live v40 rows still name the same values.
+const HISTORICAL_NODE_V40_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.10+node-evidence-policy-v1+r2-http-status-compat-v1";
+const HISTORICAL_NODE_V40_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.11-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 
 export const HISTORICAL_NODE_R2_V4_METHODOLOGIES_BY_NORMALIZATION: Readonly<
   Record<string, readonly string[]>
@@ -711,9 +714,18 @@ export const HISTORICAL_NODE_R2_V4_ADBLOCK_IDENTITY = Object.freeze({
 export const NODE_R2_CURRENT_ADBLOCK_IDENTITY = Object.freeze({
   source: "Brave default ad-block lists",
   lists: 31,
+  fetchedAt: "2026-12-28T16:52:36.167Z",
+  manifestDigest: "3507175fa662de927ca5ab6eef1b2b17b1f09581ba4752340e26f66b63d93927",
+  engineVersion: NODE_ADBLOCK_ENGINE_VERSION
+} satisfies NonNullable<Toolchain["adblock"]>);
+
+/** The v40 list identity at 9e5d58f6, before the December 28 adoption. */
+export const HISTORICAL_R2_LISTS_2026_12_21_ADBLOCK_0_13_11_IDENTITY = Object.freeze({
+  source: "Brave default ad-block lists",
+  lists: 31,
   fetchedAt: "2026-12-21T15:39:18.004Z",
   manifestDigest: "767196b5ff81f02a7c62ee0359a35180bd5da45717aa996818e2c9b461bce0c4",
-  engineVersion: NODE_ADBLOCK_ENGINE_VERSION
+  engineVersion: "adblock-rust-0.13.11"
 } satisfies NonNullable<Toolchain["adblock"]>);
 
 /** Exact copy from 0ce2096a, independent of all future list refreshes. */
@@ -2300,14 +2312,16 @@ function nodeTuple(
   });
 }
 
+// A list refresh does not mint a second no-list producer, so that row stays
+// live and keeps its place ahead of the new list row.
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = Object.freeze([
-  nodeTuple("node-v40-active-lists-2026-12-21",
-    NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
-    ACTIVE_NODE_FIELDS, NODE_R2_CURRENT_ADBLOCK_IDENTITY
-  ),
   nodeTuple("node-v40-active-no-adblock",
     NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
     ACTIVE_NODE_FIELDS, null
+  ),
+  nodeTuple("node-v40-active-lists-2026-12-28",
+    NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
+    ACTIVE_NODE_FIELDS, NODE_R2_CURRENT_ADBLOCK_IDENTITY
   )
 ]);
 
@@ -3040,6 +3054,10 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
       manifestDigest: "767196b5ff81f02a7c62ee0359a35180bd5da45717aa996818e2c9b461bce0c4",
       engineVersion: "adblock-rust-0.13.7"
     })
+  ),
+  nodeTuple("node-v40-active-lists-2026-12-21",
+    HISTORICAL_NODE_V40_NORMALIZATION, HISTORICAL_NODE_V40_METHODOLOGY,
+    HISTORICAL_NODE_V30_FIELDS, HISTORICAL_R2_LISTS_2026_12_21_ADBLOCK_0_13_11_IDENTITY
   ),
   ...ACTIVE_NODE_TUPLES
 ]);
