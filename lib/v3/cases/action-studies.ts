@@ -11,7 +11,8 @@ export const actionNames: Record<Action, string> = {
   article: "Reading an article", game: "Playing a game", form: "Entering text before submission",
   video: "Watching a video", shopping: "Shopping and ads", gpc: "Global Privacy Control"
 };
-export const studyReview = "2026-12-28";
+export const studyReview = "2026-12-29";
+export const reviewedOn = (s: Study) => s.reviewed ?? "2026-12-28";
 export const studyPage = "https://sitebehavior.org/investigate/actions/";
 export type Study = {
   id: string; domain: string; action: Action; title: string;
@@ -20,6 +21,8 @@ export type Study = {
   publisher: string; source: string; locator: string;
   measured: string | null; published?: string; scope: string; finding: string; limit: string;
   rows?: string[]; sha256?: string; choices?: ReturnType<typeof choiceResult>;
+  reviewed?: string; practicalStep?: string;
+  sourceUpdate?: { date: string; publisher: string; url: string; note: string };
 };
 
 // A click followed by a reload does not prove that a preference persisted.
@@ -62,6 +65,46 @@ const mozilla = {
   measured: "2026-12-20", source: "https://sitebehavior.org/investigate/mozilla/controls.json",
   sha256: "0d4772b71526bd5f9f9b9d203a4019958d46ee13d52b7d115ca3e209872ba357"
 } as const;
+
+const reader = {
+  kind: "lab", domain: "sitebehavior.org", publisher: "Site Behavior Lab",
+  coverage: "observed", measured: "2026-12-29", reviewed: "2026-12-29",
+  source: "https://sitebehavior.org/verification/reader-actions-2026-12-29.json",
+  sha256: "ccf6ef20f2ea0c78a1240af0fe9a1f84e7049cd66c701cf2e61fafa991205196"
+} as const;
+
+// This example is about a browser control. It must never be substituted
+// for a missing experiment on the domain the reader asked about.
+export const browserStudy: Study = {
+  ...reader, id: "reading-history", action: "article", title: "Private browsing, cookies and browser history",
+  locator: "Confirmation · two guides, four conditions per guide",
+  rows: ["/conditions", "/confirmation/rows", "/boundaries", "/nulls"],
+  scope: "Eight fresh Chromium profiles on the Lab’s own guides. We switched to dark mode, scrolled, closed the tab " +
+    "and opened the other guide in the ordinary profile. The isolated condition used a disposable Playwright context.",
+  finding: "The first title and URL appeared in regular history in both ordinary trials, both cookie-only clears " +
+    "and both clears of cookies plus local storage. Neither isolated visit appeared there. The theme survived " +
+    "both cookie-only clears. Clearing local storage too reset it. In all eight trials our proxy saw the site " +
+    "and port in HTTPS tunnel requests, including during isolated reading.",
+  limit: "A synthetic cookie verified removal. The guides had set no cookies for these pages. Two resources per trial " +
+    "were excluded. No inspection of employer systems, ISP logs, advertising, server deletion or other sites.",
+  practicalStep: "For an existing visit on a shared computer, check history separately from site data. " +
+    "Check the option’s wording. Clearing cookies and other site data can also clear local storage. " +
+    "For future private reading, close all private windows when done. A private window still uses the network."
+};
+
+export const browserGuides = [
+  { title: "What Chrome Incognito keeps", url: "https://support.google.com/chrome/answer/95464?co=GENIE.Platform%3DDesktop&hl=en" },
+  { title: "Chrome history and site data controls", url: "https://support.google.com/chrome/answer/2392709?co=GENIE.Platform%3DDesktop&hl=en" }
+];
+
+// Counts of profiles with the outcome. The publication test checks all
+// eight rows, including both positive controls, against the dated receipt.
+export const browserRows = [
+  { arm: "regular", label: "Close the tab", trials: 2, firstPageInHistory: 2, themeKept: 2, proxySawHost: 2 },
+  { arm: "cookies-cleared", label: "Clear cookies only", trials: 2, firstPageInHistory: 2, themeKept: 2, proxySawHost: 2 },
+  { arm: "cookies-and-local-storage", label: "Clear cookies and local storage", trials: 2, firstPageInHistory: 2, themeKept: 0, proxySawHost: 2 },
+  { arm: "isolated", label: "Close an isolated session", trials: 2, firstPageInHistory: 0, themeKept: 0, proxySawHost: 2 }
+];
 const searchPaper = {
   action: "search", kind: "external", coverage: "observed", publisher: "Chouaki et al. · IMC 2023",
   measured: null, published: "2023", source: "https://brave.com/research/files/search-advertising-imc-2023.pdf",
@@ -124,6 +167,15 @@ function earlierChoice(row: typeof index.archivedChoices[number]): Study {
 }
 
 export const studies: Study[] = [
+  browserStudy,
+  { ...reader, id: "typing-lab", action: "form", title: "Typing before submitting a website lookup",
+    locator: "Directory search and investigation field · rounds 1 and 2",
+    rows: ["/input/window", "/input/rows/1", "/input/rows/2", "/input/rows/3", "/input/rows/4"],
+    scope: "Two visits per field on sitebehavior.org in Chromium. Synthetic text, no submission. The second round reversed the order.",
+    finding: "All four typing steps completed. The browser recorded no new HTTP requests during typing or the next 750 ms. " +
+      "The two pages had already made 28 and 29 requests respectively on each load.",
+    limit: "A short window. Preflights, service workers, other channels, later activity and the effect of submission were outside the test. " +
+      "This result applies only to these two fields." },
   banner("bbc.com", "2026-12-02", "158.0.8127.18", 311255, 1, 8, 40),
   banner("theguardian.com", "2026-11-22", "158.0.8127.18", 245938, 0, 0, 40),
   banner("youtube.com", "2026-10-27", "153.0.8010.12", 127380, 0, 0, 2, "Playback was not tested.", true),
@@ -132,12 +184,24 @@ export const studies: Study[] = [
   banner("amazon.com", "2026-12-04", "158.0.8127.18", 330564, 39, null, null, "No banner appeared in the test."),
   banner("my.clevelandclinic.org", "2026-12-02", "158.0.8127.18", 316099, 4, null, null,
     "No banner appeared. This homepage test did not open a health article."),
-  { ...mozilla, id: "saved-mozilla", action: "consent", title: "Saving an analytics refusal and reopening settings",
+  { ...mozilla, id: "saved-mozilla", action: "consent", title: "Saving an analytics refusal and reopening settings", reviewed: "2026-12-29",
     locator: "Controls · analytics-off · rounds 1 and 2",
     rows: ["/profiles/3/visits/0", "/profiles/3/visits/1", "/profiles/22/visits/0", "/profiles/22/visits/1"],
     scope: "Two US trials of Mozilla’s analytics setting. The test saved an analytics refusal. It did not compare two banner choices.",
-    finding: "In both trials later scroll requests in the open document still carried the earlier cookie to a Mozilla host. The refusal persisted on reopening and the same analytics collection did not recur there.",
+    finding: "In both trials four scroll requests per open tab still carried the earlier cookie to gtm.mozilla.org and received HTTP 200. " +
+      "The first started 6.418 and 6.406 seconds after confirmation. The refusal persisted on reopening and the same analytics collection did not recur there.",
+    practicalStep: "After saving, reopen the page and check that Analytics is still off before continuing. The test found a difference between the open and reopened page.",
     limit: "No conclusion about forwarding to Google, other services, deletion, Firefox or legal compliance." },
+  { ...mozilla, id: "withdraw-mozilla", action: "consent", title: "What persisted after an earlier visit", reviewed: "2026-12-29",
+    source: "https://sitebehavior.org/investigate/mozilla/withdrawal.json",
+    sha256: "2af254a0b641db91472df767a4f254ccc51a28c4e30ab256bbceefc7dd615f48",
+    locator: "Withdrawal · prior VPN page, settings, reopening and two later pages in each profile",
+    rows: ["/profiles/0/visits", "/profiles/1/visits"],
+    scope: "Two signed-out US profiles visited Mozilla’s VPN page before saving an Analytics refusal. Page order reversed on the second follow-up.",
+    finding: "All six follow-up document requests carried the refusal and earlier analytics and payment cookies. " +
+      "None of those six visits recorded a matching GA4 request.",
+    limit: "Selected channels only. The browser can attach cookies automatically. This cannot establish identifier use or server retention.",
+    practicalStep: "Check the saved choice and existing cookies separately. If you remove site data, check the choice again." },
   { ...mozilla, id: "signals-mozilla", action: "gpc", title: "The full signal and the header alone",
     locator: "Controls · default, gpc and gpc-header · two rounds",
     rows: [0, 25, 1, 24, 10, 15].map(i => "/profiles/" + i),
@@ -182,11 +246,15 @@ export const studies: Study[] = [
     measured: null, published: "2011-10", scope: "Historical education study with a research login. The study missed some sessions.",
     finding: "The evaluation used Google Analytics to measure play time and recorded activity such as entering and completing levels.",
     limit: "This old, signed-in study cannot establish how any current game works, especially when signed out." },
-  { domain: "pbskids.org", id: "games-pbskids", action: "game", title: "What the game policy covers",
+  { domain: "pbskids.org", id: "games-pbskids", action: "game", title: "What the game policy covers", reviewed: "2026-12-29",
     kind: "statement", coverage: "context", publisher: "PBS Kids", source: "https://pbskids.org/privacy",
-    locator: "Information about use of the services", measured: null, published: "2020-05-12",
+    locator: "Use of information, third parties and collection technologies", measured: null, published: "2020-05-12",
     scope: "Operator disclosure covering multiple services.",
-    finding: "PBS describes possible collection of scores and game activity. This is a disclosure only.",
+    finding: "PBS describes saving game state, measuring use and working with analytics providers. It says it does not use children’s personal information for marketing or online ads.",
+    practicalStep: "Before clearing a child’s site data, check whether they need saved progress. PBS warns that disabling storage can affect features.",
+    sourceUpdate: { date: "2024-01-22", publisher: "Internet Safety Labs",
+      url: "https://internetsafetylabs.org/blog/research/comscore-cross-site-tracker-found-in-pbskids-org/",
+      note: "Internet Safety Labs reported the removal of ScorecardResearch from PBS Kids. Its earlier finding cannot establish current tracking." },
     limit: "The homepage visit did not play a game. Individual games, sign-in state and child profiling remain untested." },
   { domain: "youtube.com", id: "video-recommendations", action: "video", title: "Signed-out viewing and recommendations",
     kind: "external", coverage: "partial", publisher: "Hosseinmardi et al. · PNAS", measured: null, published: "2024-02",
@@ -194,19 +262,22 @@ export const studies: Study[] = [
     scope: "Preliminary comparison of logged-in and logged-out browsers. The main experiments used accounts.",
     finding: "Researchers reported that recommendations reflected viewing history differently when signed out and described personalization through browser cookies.",
     limit: "This test of recommendations cannot identify a viewer, establish retention or reveal every record held by YouTube." },
-  { domain: "youtube.com", id: "video-youtube", action: "video", title: "Watch history while signed out",
+  { domain: "youtube.com", id: "video-youtube", action: "video", title: "Watch history while signed out", reviewed: "2026-12-29",
     kind: "statement", coverage: "context", publisher: "YouTube Help", measured: null,
     source: "https://support.google.com/youtube/answer/95725?hl=en", locator: "Signed-out history controls",
     scope: "Operator instructions for a computer browser.",
     finding: "YouTube describes controls to pause or clear watch history while signed out.",
+    practicalStep: "On a computer while signed out, open History. Pause watch history for future views or clear the existing history.",
     limit: "This is documentation only. Neither a public homepage visit nor a history control measures server retention or identity matching during playback." },
   shoppingStudy("kroger.com", "The investigators reported a product view signal to Google and Nextdoor. The cart action prompted requests to Meta, Bing, Twitter, Snapchat and Pinterest."),
   shoppingStudy("walmart.com", "The investigators reported a product view signal to Google’s ad service and a separate cart signal to Pinterest."),
-  { domain: "target.com", id: "shopping-target", action: "shopping", title: "Product browsing and advertising",
+  { domain: "target.com", id: "shopping-target", action: "shopping", title: "Product browsing and advertising", reviewed: "2026-12-29",
     kind: "statement", coverage: "context", publisher: "Target", measured: null,
-    source: "https://www.target.com/c/target-privacy-policy/-/N-4sr7p", locator: "Linking and Merging Data · Interest-Based Advertising",
+    source: "https://www.target.com/c/target-privacy-policy/-/N-4sr7p", locator: "Linking and Merging Data · Cookies, Tracking, and Interest-Based Advertising",
     scope: "Operator disclosure about browsing, shopping and advertising.",
     finding: "Target describes advertising based on browsing and shopping as well as possible links across devices.",
+    practicalStep: "Target describes a browser-specific, cookie-based ad opt-out. If you clear cookies, recheck the opt-out afterward. " +
+      "It may fail when third-party cookies are blocked and does not cover every form of linking.",
     limit: "No specific product, ad or account was tested. This policy cannot explain why someone saw an ad." },
   { domain: "etsy.com", id: "pages-etsy", action: "visit", title: "Facebook signals across Etsy pages",
     kind: "external", coverage: "partial", publisher: "Ghostery WhoTracks.Me", measured: null,

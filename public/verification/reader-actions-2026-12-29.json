@@ -1,0 +1,456 @@
+{
+  "schema": "sbl-reading-summary/1",
+  "domain": "sitebehavior.org",
+  "deployment": "3f0c38a382f3e89c9fa02be74c2a76a7926b2b1f",
+  "chromium": "161.0.8219.4",
+  "conditions": "Fresh desktop test profiles. Both directions between the privacy and methodology guides. Switch theme, scroll, close the first guide. Only the isolated arm closes its separate context before opening the next guide in the ordinary profile. Cookie clearing affects only those arms. The combined arm also clears this origin’s localStorage.",
+  "boundaries": "Title and URL checks cover only the visited guide in the test profile’s Chromium history after shutdown. CONNECT counts describe a local forwarding proxy. Only same-origin static resources were allowed. No measures of workplace monitoring, other browsers, server deletion, identity, or other sites.",
+  "nulls": "Null is inapplicable or unmeasured. Null gap means all planned checks completed subject to the stated omissions. The pilot lacked the positive controls. The confirmation added a local cookie after closing the first guide in the clearing arms and checked that the second guide was in history in every arm.",
+  "pilot": {
+    "protocol": "reader-actions/1",
+    "startedUTC": "2026-12-29T00:58:04.549Z",
+    "recordingSha256": "f1537d362b8b5566fecc0408c1c76c43339007577a3a7184fe9d21bb5df80189",
+    "captureSha256": "52aa74b330a2e4c7a480e480a035e5b5d9c4ff44f0ee5c1585035a8d53490cf2",
+    "connectWindow": "Both pages combined",
+    "rows": [
+      {
+        "guide": "privacy",
+        "arm": "regular",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "isolated",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 3,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": false,
+        "historyUrl": false,
+        "historyTitle": false,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "cookies-cleared",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": null,
+        "emptyAfter": true,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "cookies-and-local-storage",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": null,
+        "emptyAfter": true,
+        "preferenceOnNextPage": false,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "cookies-and-local-storage",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": null,
+        "emptyAfter": true,
+        "preferenceOnNextPage": false,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "cookies-cleared",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": null,
+        "emptyAfter": true,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "isolated",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 3,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": false,
+        "historyUrl": false,
+        "historyTitle": false,
+        "secondPageInHistory": null,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "regular",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": null,
+        "gap": null
+      }
+    ]
+  },
+  "confirmation": {
+    "protocol": "reader-actions/2",
+    "startedUTC": "2026-12-29T00:59:55.722Z",
+    "recordingSha256": "7ee39926f39a1c12c3f4dc48e24134ea0e9bb43199824ee039b410b1604a096f",
+    "captureSha256": "0247b3ec6c60c6cd3711e61a226f9687bea78ebd53a6d0b2333b0f5429ab49e9",
+    "connectWindow": "First guide until tab close",
+    "rows": [
+      {
+        "guide": "privacy",
+        "arm": "regular",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "isolated",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 1,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": false,
+        "historyUrl": false,
+        "historyTitle": false,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "cookies-cleared",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": true,
+        "emptyAfter": true,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "privacy",
+        "arm": "cookies-and-local-storage",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": true,
+        "emptyAfter": true,
+        "preferenceOnNextPage": false,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "cookies-and-local-storage",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": true,
+        "emptyAfter": true,
+        "preferenceOnNextPage": false,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "cookies-cleared",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": false,
+        "syntheticControl": true,
+        "emptyAfter": true,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "isolated",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 1,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": false,
+        "historyUrl": false,
+        "historyTitle": false,
+        "secondPageInHistory": true,
+        "gap": null
+      },
+      {
+        "guide": "methodology",
+        "arm": "regular",
+        "documentStatus": [
+          200,
+          200
+        ],
+        "matchedAndScrolled": true,
+        "omittedResources": 2,
+        "hostPortOnly": 2,
+        "hostWithPath": 0,
+        "changedPreference": true,
+        "cookiesBefore": null,
+        "syntheticControl": null,
+        "emptyAfter": null,
+        "preferenceOnNextPage": true,
+        "historyUrl": true,
+        "historyTitle": true,
+        "secondPageInHistory": true,
+        "gap": null
+      }
+    ]
+  },
+  "input": {
+    "protocol": "sbl-actions/1",
+    "startedUTC": "2026-12-29T00:53:55.805Z",
+    "recordingSha256": "cf1144ce2588a70abab09f811fa82ea74adbfeb41c51bbbf611452ffbacde7d7",
+    "planSha256": "6b6dbea1e6b33caba5cf6fcc3d87a9be0ae5f4f67219f78315107446e687761d",
+    "window": "Separate load and action windows by request start. Each includes a further 750 ms. OPTIONS, service workers and websockets excluded. No submission or consent click. Later transmissions remain unknown.",
+    "rows": [
+      {
+        "round": 1,
+        "position": 1,
+        "activity": "activity guide scroll",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 16,
+        "load2xx": 16,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      },
+      {
+        "round": 1,
+        "position": 2,
+        "activity": "directory search typing",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 28,
+        "load2xx": 28,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      },
+      {
+        "round": 1,
+        "position": 3,
+        "activity": "investigation field typing",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 29,
+        "load2xx": 29,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      },
+      {
+        "round": 2,
+        "position": 1,
+        "activity": "investigation field typing",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 29,
+        "load2xx": 29,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      },
+      {
+        "round": 2,
+        "position": 2,
+        "activity": "directory search typing",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 28,
+        "load2xx": 28,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      },
+      {
+        "round": 2,
+        "position": 3,
+        "activity": "activity guide scroll",
+        "documentStatus": 200,
+        "verified": true,
+        "loadRequests": 16,
+        "load2xx": 16,
+        "actionRequests": 0,
+        "action2xx": 0,
+        "pending": 0,
+        "failed": 0,
+        "gap": null
+      }
+    ]
+  }
+}

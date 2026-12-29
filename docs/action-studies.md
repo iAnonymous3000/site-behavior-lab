@@ -11,6 +11,11 @@ cannot open a target, accept a cookie, submit text or read a private file.
   `baseline`, its coverage, the dated source and request rows. An older
   visit can appear under `historicalVisit` when there is no current baseline.
   A directory entry alone establishes no behavior.
+- Use `browser_controls` without arguments for a question about local
+  history, cookie clearing or a private window. It returns one controlled
+  [reading experiment](#what-a-shared-browser-kept) and separate Chrome
+  documentation. It cannot read the caller's browser. Never count that
+  experiment as evidence of a different site's practices.
 - For a specific step use `check_action` with a public domain and one of
   `visit`, `consent`, `search`, `article`, `game`, `form`, `video`,
   `shopping` or `gpc`. Never send an actual query, article URL, product,
@@ -37,6 +42,10 @@ cannot open a target, accept a cookie, submit text or read a private file.
   choices on reload but lacked the region needed to compare traffic. For
   these cases, cite the original interaction or eligibility rows and withhold
   the numerical comparison.
+- A `practicalStep` is a suggestion. Keep it separate from a recorded result.
+  If an item has a `sourceUpdate`, check it before citing an earlier report.
+  For instance, [Internet Safety Labs reported that PBS had removed a tracker](https://internetsafetylabs.org/blog/research/comscore-cross-site-tracker-found-in-pbskids-org/).
+  The old observation cannot establish current use.
 - `coverage` lists action studies and archive scope under `activities`.
   `aggregate` still counts only the current approved desktop baselines.
   Do not add together the publishers' tracker counts, requests, companies,
@@ -72,6 +81,66 @@ run `node scripts/build-evidence-index.mjs --verify` and
 source digests and rows, all archived request counts, and the separation
 between measured zeros, missing conditions and policy statements. The
 outside studies require editorial review at their linked sources.
+
+## What a shared browser kept
+
+On December 29, 2026, we used the live privacy and methodology guides on
+sitebehavior.org. The [reduced observations](../public/verification/reader-actions-2026-12-29.json)
+identify the deployed revision, Chromium version, test code and private
+recording digests. The [capture command](../research/reader-actions/capture.mjs)
+accepts no target or profile path. Use Node and Playwright from the project.
+Run the offline version first.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node research/reader-actions/capture.mjs --fixture
+```
+
+Only a maintainer authorized to test the live guides should replace
+`--fixture` with `--owned-pages`. That option makes 16 document visits in
+eight disposable profiles. It requires a working Chromium sandbox, uses
+the guarded proxy and allows only the two guides and same-origin static
+resources needed for the exercise. It stops the series on an incomplete
+step and marks later trials skipped. Exit code 3 indicates a gap. Run
+outside CI, retain the private output and review each trial before making
+a public projection. Never overwrite an earlier observation.
+
+Each trial began in a fresh browser directory with a light system theme.
+We opened one guide, used its theme button, scrolled to the end and closed
+the tab. In the combined clearing condition we cleared the guide's local
+storage just before closing the tab. Both clearing conditions then cleared
+cookies. The isolated condition used a separate Playwright context for the
+first guide and closed it completely. In all conditions we opened the other
+guide in the ordinary profile and checked the theme control. After closing
+Chromium, we checked that directory's History database for each exact test
+URL and matching title, then removed the temporary directory. The second
+round reversed both guide and condition order.
+
+The pilot showed no cookies for the first guide in the clearing conditions.
+The confirmation added two positive controls. A synthetic cookie was
+present after the first tab closed and absent before the next navigation.
+It was scoped to an unused path. The second guide appeared in ordinary
+history in every trial. Only the confirmation counts toward the comparison.
+The pilot measured proxy connections across both guides. The confirmation
+stopped counting at the first tab close. Each trial excluded two resource
+requests. The counts concern HTTPS CONNECT targets at our own forwarding
+proxy. They do not establish what another network, managed browser or
+employer can see. Playwright isolation does not test every private mode.
+Cookie-only clearing is distinct from browser controls that bundle it
+with site storage. No server-side deletion or ad system was tested.
+
+The separate `input` rows came from two live rounds of `sbl actions` on
+the same deployment. The first round scrolled the activity library, typed
+in the directory search and typed in the investigation field. The second
+reversed that order. The browser did not submit either field. Each row
+separates page load from the action window. The observations below
+describe the limits on these counters.
+
+The publication test checks both rounds, the omitted requests, positive
+controls, UI counts, citation digests and domain isolation. The test also
+verifies that the archived Mozilla withdrawal record has its own source
+and cannot produce a banner comparison. Recheck those visits offline with
+`node scripts/verify-mozilla-study.mjs`.
 
 ## Run an authorized local experiment
 

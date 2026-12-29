@@ -1,14 +1,14 @@
 import { SiteChrome } from "@/app/_components/site-chrome";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
-import { actions, actionNames, studies, studyReview, type Study } from "@/lib/v3/cases/action-studies";
+import { actions, actionNames, browserGuides, browserRows, browserStudy, studies, studyReview, type Study } from "@/lib/v3/cases/action-studies";
 import { activityCoverage } from "@/lib/v3/cases/action-evidence";
 import "@/app/_design/reading-imports";
 
 export const dynamic = "force-static";
 export const metadata = publicPageMetadata({
   title: "What changes after a click?",
-  description: "Check dated observations of cookie choices, search results, forms, games and reading against the original studies.",
+  description: "Check what stayed in browser history, what happened after cookie choices, and what studies recorded during search, typing and play.",
   path: "/investigate/actions/"
 });
 
@@ -44,13 +44,34 @@ function MissedChoices({ records }: { records: Study[] }) {
   </>;
 }
 
+function ReadingResults() {
+  return <>
+    <p>Clearing cookies alone left the page title, address and theme setting in place.
+      Clearing local storage as well reset the theme. The history entry stayed.</p>
+    <table aria-label="What remained after reading a guide">
+      <caption>Profiles with each outcome, out of two trials per action</caption>
+      <thead><tr><th scope="col">Action</th><th scope="col">Page in history</th><th scope="col">Theme kept</th></tr></thead>
+      <tbody>{browserRows.map(row => <tr key={row.arm}><th scope="row">{row.label}</th>
+        <td>{row.firstPageInHistory}/{row.trials}</td><td>{row.themeKept}/{row.trials}</td></tr>)}</tbody>
+    </table>
+    <p>Our forwarding proxy saw the site name and port in all eight trials, even in isolated sessions.
+      The HTTPS tunnel requests did not show the guide’s address path.</p>
+    <p>Chrome Help · {browserGuides.map((g, i) => <span key={g.url}>
+      {i > 0 && " · "}<a href={g.url} rel="noreferrer">{g.title}</a></span>)}</p>
+  </>;
+}
+
 function RecordDetails({ study: s }: { study: Study }) {
   return <article id={s.id}>
     <h3>{s.domain} · {s.title}</h3>
     <p className="eyebrow">{labels[s.coverage]} · {s.measured ? s.measured.slice(0, 10) :
       s.published ? "Published " + s.published : s.kind === "statement" ? "Undated" : "Measurement date unavailable"}</p>
-    <p>{s.finding}</p>
+    {s.id === browserStudy.id ? <ReadingResults /> : <p>{s.finding}</p>}
     <p>{s.scope} {s.limit}</p>
+    {s.sourceUpdate && <p>
+      <a href={s.sourceUpdate.url} rel="noreferrer">{s.sourceUpdate.publisher} update · {s.sourceUpdate.date}</a>
+      {" · "}{s.sourceUpdate.note}</p>}
+    {s.practicalStep && <p><strong>What you can do</strong> · {s.practicalStep}</p>}
     <p><a href={s.source} rel="noreferrer">{s.publisher}</a> · {s.locator}</p>
     {s.rows && <details><summary>Check the source rows</summary>
       <ul>{s.rows.map(row => <li key={row}><code>{row}</code></li>)}</ul>
@@ -66,11 +87,12 @@ export default function ActionsPage() {
   return <SiteChrome activePath="/investigate/" shellClassName="da">
     <div className="legal-page">
       <header id="activities" className="legal-header">
-        <p className="eyebrow">Investigation library · Reviewed {studyReview}</p>
+        <p className="eyebrow">Investigation library · Updated {studyReview}</p>
         <h1>What changes after a click?</h1>
         <p>A homepage can load analytics before you choose anything. To check what happens next,
           look for the exact action you care about. Each finding links to its original source.</p>
         <nav className="status-actions" aria-label="Browse by activity">
+          <a href={"#" + browserStudy.id}>Cookies and browsing history</a>
           {order.map(a => <a key={a} href={"#" + a}>{actionNames[a]}</a>)}
           <a href="#earlier">Earlier visits</a>
         </nav>

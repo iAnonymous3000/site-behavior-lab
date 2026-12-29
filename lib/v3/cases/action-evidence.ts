@@ -1,4 +1,4 @@
-import { actions, actionNames, studies, studiesFor, studyPage, studyReview, type Action, type Study } from "./action-studies";
+import { actions, actionNames, reviewedOn, studies, studiesFor, studyPage, studyReview, type Action, type Study } from "./action-studies";
 import { archivedVisits, matchesDomain, publications, type Published } from "./library";
 import { ledger } from "./questions";
 
@@ -28,14 +28,17 @@ export function archiveFor(domain: string) {
 }
 
 export function studyCitation(s: Study) {
-  return { ...s, reviewed: studyReview, url: studyPage + "#" + s.id };
+  return { ...s, reviewed: reviewedOn(s), url: studyPage + "#" + s.id };
 }
 
 export function studyText(s: Study) {
   return [s.kind === "statement" ? "Operator statement only" : s.publisher + " · " + s.coverage,
     s.scope, s.finding, s.limit, s.measured ? "Measured " + s.measured : "Measurement date unknown",
     s.published && "Published " + s.published, s.publisher + " · " + s.locator, s.source,
-    s.rows?.join(", "), "Reviewed " + studyReview].filter(Boolean).join("\n\n");
+    s.rows?.join(", "), "Reviewed " + reviewedOn(s),
+    s.practicalStep && "Practical suggestion · " + s.practicalStep,
+    s.sourceUpdate && [s.sourceUpdate.publisher, s.sourceUpdate.date, s.sourceUpdate.note, s.sourceUpdate.url].join(" · ")
+  ].filter(Boolean).join("\n\n");
 }
 
 export function activityCoverage() {

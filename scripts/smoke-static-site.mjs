@@ -2192,6 +2192,13 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
       fail("activity study or source is missing for " + s.id);
     }
   }
+  const reader = reviews.actionStudies.find(s => s.id === "reading-history");
+  if (!reviews.tools.some(t => t.name === "browser_controls") || !guide.includes("browser_controls") ||
+      !activityPage.includes('href="#reading-history"') || !activityPage.includes("What remained after reading a guide") ||
+      reader?.source !== "https://sitebehavior.org/verification/reader-actions-2026-12-29.json" ||
+      createHash("sha256").update(await readFile(path.join(outDir, new URL(reader.source).pathname))).digest("hex") !== reader.sha256) {
+    fail("missing browser comparison or mismatched reading study");
+  }
   for (const v of reviews.archivedVisits) {
     const bytes = await readFile(path.join(outDir, "reports", v.id + ".json"));
     if (createHash("sha256").update(bytes).digest("hex") !== v.sha256) fail("archive bytes disagree for " + v.id);

@@ -196,6 +196,7 @@ function jsonEntries(relativePath, key, fields) {
 }
 
 const STATIC_V3_FIXTURE = "scripts/fixtures/smoke-v3-example.json";
+const READER_STUDY = "public/verification/reader-actions-2026-12-29.json";
 
 /**
  * Every repository surface that records a visit by this project's scanner or
@@ -216,6 +217,23 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   journeyStudy("docs/experiments/reference/mozilla.json"),
   journeyStudy("docs/experiments/reference/mozilla-notices.json"),
   journeyStudy("docs/experiments/reference/mozilla-withdrawal.json"),
+  // All three parts of this study used the same live site. Count the
+  // subject even if a particular step yielded no additional requests.
+  {
+    path: READER_STUDY,
+    kind: "json-entries",
+    items(rootDir) {
+      const record = readJson(rootDir, READER_STUDY);
+      if (record?.schema !== "sbl-reading-summary/1" ||
+          typeof record.domain !== "string" || !HOST_GRAMMAR.test(record.domain)) {
+        fail(`${READER_STUDY} has no valid reading study subject`);
+      }
+      for (const part of ["pilot", "confirmation", "input"]) {
+        arrayAt(record[part], "rows", `${READER_STUDY} ${part}`);
+      }
+      return [{ where: READER_STUDY, values: [record.domain] }];
+    }
+  },
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
   reportDirectory("test-fixtures/v3"),
@@ -378,6 +396,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "public/v3/manifest.json": "names each report in public/v3/reports, which is read",
   "research/calibration-censoring/": "analysis code and findings over public/reports, which is read",
   "research/measurement-candidate/": "policy and definition artifacts; no site list",
+  "research/reader-actions/capture.mjs": "capture code only. The recorded subject is read from the published reader study",
   "research/ops-evidence/": "operations notes; no site list",
   "research/production-deployments/": "signed records of this project's own scanner deployments; no site",
   "research/ops-receipts/r2-lifecycle-readback.json": "storage lifecycle receipt; no site",

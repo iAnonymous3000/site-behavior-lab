@@ -32,6 +32,7 @@ const repoRoot = path.resolve(moduleDir, "..");
 const BUILD_CLI = path.join(moduleDir, "calibration-candidate-universe-build.mjs");
 const REPEATED_EXAMPLES = "research/v3-fieldwork/examples-2026-12-17.json";
 const STATIC_V3_FIXTURE = "scripts/fixtures/smoke-v3-example.json";
+const READER_STUDY = "public/verification/reader-actions-2026-12-29.json";
 const JOURNEYS = [
   "docs/experiments/reference/mozilla.json",
   "docs/experiments/reference/mozilla-notices.json",
@@ -87,6 +88,7 @@ function derivedProbes() {
     repeatedExamples: catalogDomains(REPEATED_EXAMPLES),
     staticReport: ["example.com"],
     journeys: ["mozilla.org"],
+    readerStudy: ["sitebehavior.org"],
     // The hosts the hourly production synthetic scans, read from the real
     // constant rather than by the library's own literal parser.
     // The GPC worker watch page's host joins them, read from the module where
@@ -221,6 +223,12 @@ test("the build prints every surface it read", () => {
   }
 });
 
+test("the reading and typing study excludes the live subject from calibration", () => {
+  const record = JSON.parse(readFileSync(path.join(repoRoot, READER_STUDY), "utf8"));
+  assert.deepEqual([record.domain], PROBES.readerStudy);
+  assertExcluded(PROBES.readerStudy, PINNED_RECORD);
+});
+
 test("published journey subjects are excluded and the rehearsal stays on loopback", () => {
   assertExcluded(PROBES.journeys, PINNED_RECORD);
   for (const file of JOURNEYS) {
@@ -351,6 +359,7 @@ const SURFACE_PROBES = {
   "public/v3/reports": "v3-seed-subject.example",
   [REPEATED_EXAMPLES]: "former-v3-subject.example",
   [STATIC_V3_FIXTURE]: "static-request.example",
+  [READER_STUDY]: "reader-study.example",
   [JOURNEYS[0]]: "journey-controls.example",
   [JOURNEYS[1]]: "journey-notices.example",
   [JOURNEYS[2]]: "journey-withdrawal.example",
@@ -450,6 +459,10 @@ function syntheticTree() {
   // Neither subject appears in the current publication. Keep failed slots too.
   w(REPEATED_EXAMPLES, {
     sites: [{ domain: p[REPEATED_EXAMPLES] }, { domain: "failed-v3-subject.example", eligible: false }]
+  });
+  w(READER_STUDY, {
+    schema: "sbl-reading-summary/1", domain: p[READER_STUDY],
+    pilot: { rows: [{}] }, confirmation: { rows: [{}] }, input: { rows: [{ actionRequests: 0 }] }
   });
   for (const file of JOURNEYS) {
     w(file, {
@@ -599,6 +612,19 @@ test("the derivation fails closed: a missing, unparseable, or reshaped surface r
       name: "journey without its subject",
       mutate: (rootDir) => writeTreeFile(rootDir, JOURNEYS[0], { schema: "sbl-journey/1", profiles: [{}] }),
       refusal: /mozilla\.json has no valid journey subject/
+    },
+    {
+      name: "reading study missing its site",
+      mutate: rootDir => writeTreeFile(rootDir, READER_STUDY, { schema: "sbl-reading-summary/1" }),
+      refusal: /no valid reading study subject/
+    },
+    {
+      name: "reading study missing an input record",
+      mutate: rootDir => writeTreeFile(rootDir, READER_STUDY, {
+        schema: "sbl-reading-summary/1", domain: "reader-study.example",
+        pilot: { rows: [{}] }, confirmation: { rows: [{}] }, input: { rows: [] }
+      }),
+      refusal: /input has no "rows" entries/
     },
     {
       name: "journey without visits",

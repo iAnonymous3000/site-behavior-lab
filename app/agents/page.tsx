@@ -71,6 +71,9 @@ export default function AgentsPage() {
             <li>Use <code>check_action</code> with a domain and activity to check{" "}
               <a href={base + "/investigate/actions/"}>cookie choices, searches, forms and other actions</a>.
               Cite the original publisher and the step they tested. Separate outside research and operator statements from Lab visits.</li>
+            <li>Use <code>browser_controls</code> with no arguments to see{" "}
+              <a href={base + "/investigate/actions/#reading-history"}>what stayed on a shared computer</a> after
+              closing a tab or clearing browser data. The experiment used the Lab’s own pages.</li>
             <li>Use <code>compare</code> with <code>consent</code>, <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
             <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}

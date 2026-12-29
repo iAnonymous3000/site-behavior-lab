@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import readerStudy from "../public/verification/reader-actions-2026-12-29.json";
 import type { NetworkRequestRecord } from "./types";
 import { actionNames, choiceResult, studies, studyPage } from "./v3/cases/action-studies";
 import type { ScanReportV3 } from "./v3/schema";
@@ -37,7 +38,7 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   const index = agentIndex();
   assert.equal(index.questions.length, 10);
   assert.equal(index.scans.length, publications.length);
-  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate", "check_action"]);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate", "check_action", "browser_controls"]);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
     !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
   const ids = new Set<string>();
@@ -161,7 +162,10 @@ test("each activity has one citable record with a publisher and an explicit scop
   const index = agentIndex();
   const ids = [...index.scans, ...index.questions, ...index.actionStudies, ...index.archivedVisits].map(d => d.id);
   assert.equal(new Set(ids).size, ids.length);
-  const mozilla = readFileSync("docs/experiments/reference/mozilla.json");
+  const reference = new Map([
+    ["/investigate/mozilla/controls.json", "docs/experiments/reference/mozilla.json"],
+    ["/investigate/mozilla/withdrawal.json", "docs/experiments/reference/mozilla-withdrawal.json"]
+  ]);
   for (const record of index.actionStudies) {
     const { domain, action, id, coverage, source, kind, scope, finding, locator, limit, publisher } = record;
     assert.match(source, /^https:\/\//);
@@ -174,9 +178,15 @@ test("each activity has one citable record with a publisher and an explicit scop
     const doc = await invoke("fetch", { id });
     assert.deepEqual(doc.metadata, record);
     assert.ok(doc.text.includes(limit) && doc.text.includes(finding) && doc.text.includes(source));
+    if (record.practicalStep) assert.ok(doc.text.includes("Practical suggestion · " + record.practicalStep));
+    if (record.sourceUpdate) {
+      assert.ok(doc.text.includes(record.sourceUpdate.note) && doc.text.includes(record.sourceUpdate.url));
+      assert.equal(coverage, "context");
+    }
     assert.ok((await invoke("search", { query: domain + " " + action })).results.some((r: { id: string }) => r.id === id));
     if (kind === "lab") {
-      const bytes = domain === "mozilla.org" ? mozilla : readFileSync("public" + new URL(source).pathname);
+      const path = new URL(source).pathname;
+      const bytes = readFileSync(reference.get(path) ?? "public" + path);
       assert.equal(createHash("sha256").update(bytes).digest("hex"), record.sha256);
       assert.ok(record.rows?.length);
       for (const row of record.rows) resolveRow(JSON.parse(bytes.toString()), row);
@@ -221,6 +231,98 @@ test("each activity has one citable record with a publisher and an explicit scop
   assert.equal((await invoke("check_action", { domain: "target.com", action: "shopping" })).studyCoverage, "context");
   assert.equal((await invoke("check_action", { domain: "youtube.com", action: "video" })).studyCoverage, "partial");
   assert.deepEqual((await invoke("check_action", { domain: "clevelandclinic.org", action: "consent" })).studies, []);
+});
+
+test("browser controls reconstruct both rounds without attributing a visit to another website", async () => {
+  const result = await invoke("browser_controls", {});
+  const { study, profilesWithOutcome } = result;
+  assert.equal(study.domain, "sitebehavior.org");
+  assert.equal(study.id, "reading-history");
+  assert.match(study.limit, /synthetic cookie/i);
+  assert.match(study.practicalStep, /history separately/);
+  assert.match(study.practicalStep, /cookies and other site data can also clear local storage/);
+  assert.equal((await invoke("search", { query: "private browsing browser history" })).results[0].id, study.id);
+  assert.equal(readPublicTool("browser_controls", { domain: "example.org" }).data, undefined);
+  assert.deepEqual((await invoke("fetch", { id: study.id })).metadata, study);
+  assert.deepEqual((await invoke("check_action", { domain: study.domain, action: "article" })).studies, [study]);
+  assert.ok(readPublicTool("check_action", { domain: "absent.example", action: "form" }).error);
+  for (const domain of ["wikipedia.org", "example.org", "target.com", "absent.example.org"]) {
+    for (const action of ["article", "form"]) {
+      const response = await invoke("check_action", { domain, action });
+      assert.ok(response.studies.every((s: { domain: string }) => s.domain === domain));
+      assert.doesNotMatch(JSON.stringify(response), /reading-history|typing-lab/);
+    }
+  }
+  const { confirmation, pilot } = readerStudy;
+  assert.equal(confirmation.captureSha256, createHash("sha256").update(readFileSync("research/reader-actions/capture.mjs")).digest("hex"));
+  assert.equal(confirmation.protocol, "reader-actions/2");
+  assert.equal(confirmation.rows.length, 8);
+  assert.equal(profilesWithOutcome.length, 4);
+  assert.deepEqual(new Set(profilesWithOutcome.map((a: { arm: string }) => a.arm)), new Set(confirmation.rows.map(r => r.arm)));
+  for (const [i, r] of confirmation.rows.entries()) {
+    assert.equal(r.gap, null);
+    assert.deepEqual(r.documentStatus, [200, 200]);
+    assert.ok(r.matchedAndScrolled && r.changedPreference && r.secondPageInHistory);
+    assert.equal(r.omittedResources, 2);
+    assert.ok(r.hostPortOnly > 0 && !r.hostWithPath);
+    assert.equal(r.historyTitle, r.historyUrl);
+    assert.equal(r.arm, confirmation.rows[7-i].arm);
+    const clearing = r.arm.startsWith("cookies-");
+    assert.equal(r.syntheticControl, clearing ? true : null);
+    assert.equal(r.emptyAfter, clearing ? true : null);
+    assert.equal(r.cookiesBefore, clearing ? false : null);
+    for (const key of ["arm", "guide", "preferenceOnNextPage", "historyTitle", "historyUrl"] as const) {
+      assert.equal(r[key], pilot.rows[i][key]);
+    }
+    assert.equal(pilot.rows[i].syntheticControl, null);
+  }
+  for (const row of profilesWithOutcome) {
+    const rows = confirmation.rows.filter(r => r.arm === row.arm);
+    assert.deepEqual(rows.map(r => r.guide), ["privacy", "methodology"]);
+    assert.equal(row.trials, rows.length);
+    assert.equal(row.themeKept, rows.filter(r => r.preferenceOnNextPage).length);
+    assert.equal(row.firstPageInHistory, rows.filter(r => r.historyTitle && r.historyUrl).length);
+    assert.equal(row.proxySawHost, rows.filter(r => r.hostPortOnly > 0).length);
+  }
+});
+
+test("a short typing window is separate from the page load and the skipped baseline probes", async () => {
+  const check = await invoke("check_action", { domain: "sitebehavior.org", action: "form" });
+  assert.equal(check.typing, undefined);
+  assert.equal(check.studies.length, 1);
+  assert.equal(check.studies[0].id, "typing-lab");
+  assert.equal(readerStudy.input.rows.length, 6);
+  assert.deepEqual(readerStudy.input.rows.map(r => r.loadRequests), [16, 28, 29, 29, 28, 16]);
+  for (const [i, row] of readerStudy.input.rows.entries()) {
+    assert.ok(row.verified && row.documentStatus === 200 && row.gap === null);
+    assert.equal(row.load2xx, row.loadRequests);
+    assert.equal(row.pending + row.failed + row.actionRequests + row.action2xx, 0);
+    assert.equal(check.studies[0].rows.includes("/input/rows/" + i), row.activity.endsWith("typing"));
+  }
+  assert.doesNotMatch(JSON.stringify(readerStudy), /https?:|127\.0\.0\.1|waterproofbackpacks|examplefieldcontent|reader-control|sbl-theme/i);
+  const consent = await invoke("check_action", { domain: "mozilla.org", action: "consent" });
+  assert.deepEqual(consent.studies.map((s: { id: string }) => s.id), ["saved-mozilla", "withdraw-mozilla"]);
+  assert.equal(consent.comparison.supported, false);
+  assert.equal(consent.studies[1].measured, "2026-12-20");
+  assert.equal(consent.studies[1].reviewed, "2026-12-29");
+  assert.equal((await invoke("check_action", { domain: "bbc.com", action: "consent" })).studies[0].reviewed, "2026-12-28");
+  const { metadata } = await invoke("fetch", { id: "games-pbskids" });
+  assert.match(metadata.sourceUpdate.note, /removal of ScorecardResearch from PBS Kids/);
+  assert.equal(metadata.measured, null);
+  assert.match((await invoke("fetch", { id: "shopping-target" })).metadata.practicalStep, /recheck the opt-out/);
+});
+
+test("a named retailer keeps its own evidence gaps and the new guidance is searchable", async () => {
+  const search = async (query: string) => (await invoke("search", { query })).results;
+  const typed = await search("Target typing before submission");
+  assert.equal(typed[0].id, (await invoke("lookup", { domain: "target.com" })).baseline.id);
+  for (const { id } of typed) assert.equal((await invoke("fetch", { id })).metadata.domain, "target.com");
+  assert.equal((await search("target opt-out cookies"))[0].id, "shopping-target");
+  assert.equal((await search("dark mode"))[0].id, "reading-history");
+  assert.equal((await search("ScorecardResearch removal"))[0].id, "games-pbskids");
+  assert.deepEqual(await search("uncovered.example.org Target typing before submission"), []);
+  assert.ok(!(await search("Do advertisers target ads based on browsing?")).every(
+    (item: { title: string }) => item.title.startsWith("target.com")));
 });
 
 test("a missing consent arm is not a zero, and a saved refusal is not an accept/reject pair", async () => {
