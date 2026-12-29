@@ -9,6 +9,7 @@ export function GET() {
     "## Published evidence", "",
     `- [Mozilla case study](${siteUrl("/investigate/mozilla/")}) compares saved settings, reopening, page order and signals.`,
     `- [Website activities](${siteUrl("/investigate/actions/")}) compares cookie choices and records what was tested during searches, forms, reading and games. Cite the original publisher. Keep outside studies, operator statements and archived visits separate from baseline totals.`,
+    `- [Practical privacy steps](${siteUrl("/investigate/privacy-steps/")}) gives precautions and checks for common tasks. Use privacy_steps with one fixed goal. Keep personal details, logs and screenshots private. Guidance is separate from visit evidence.`,
     `- [Study index](${siteUrl("/investigate/mozilla/index.json")}) lists plans, observations and findings with digests. Verify evidence paths within each test. Never join identifier aliases across profiles.`,
     `- [Reviewed questions](${siteUrl("/agents/investigations.json")}) includes dated answers, scope, untrusted quotations and row pointers. Use coverage for all current baselines and aggregates for counts with site citations. Never count search hits. Send only public domain names or topic words.`,
     `- [Agent guide](${siteUrl("/agents/")}) covers published reports and local review. If evidence is missing, propose a measurement topic without a target. Only the person can choose and authorize a visit.`,

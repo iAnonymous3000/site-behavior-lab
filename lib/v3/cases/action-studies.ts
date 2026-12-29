@@ -3,6 +3,7 @@
  * behavior of one page from another. See docs/action-studies.md. */
 import { sameWebsiteName } from "../website-name";
 import index from "./publications.json";
+import type { PrivacyGoal } from "./privacy-steps";
 
 export const actions = ["visit", "consent", "search", "article", "game", "form", "video", "shopping", "gpc"] as const;
 export type Action = typeof actions[number];
@@ -21,7 +22,7 @@ export type Study = {
   publisher: string; source: string; locator: string;
   measured: string | null; published?: string; scope: string; finding: string; limit: string;
   rows?: string[]; sha256?: string; choices?: ReturnType<typeof choiceResult>;
-  reviewed?: string; practicalStep?: string;
+  reviewed?: string; practicalStep?: string; guide?: PrivacyGoal;
   sourceUpdate?: { date: string; publisher: string; url: string; note: string };
 };
 
@@ -76,7 +77,7 @@ const reader = {
 // This example is about a browser control. It must never be substituted
 // for a missing experiment on the domain the reader asked about.
 export const browserStudy: Study = {
-  ...reader, id: "reading-history", action: "article", title: "Private browsing, cookies and browser history",
+  ...reader, id: "reading-history", action: "article", title: "Private browsing, cookies and browser history", guide: "shared_history",
   locator: "Confirmation · two guides, four conditions per guide",
   rows: ["/conditions", "/confirmation/rows", "/boundaries", "/nulls"],
   scope: "Eight fresh Chromium profiles on the Lab’s own guides. We switched to dark mode, scrolled, closed the tab " +
@@ -251,7 +252,7 @@ export const studies: Study[] = [
     locator: "Use of information, third parties and collection technologies", measured: null, published: "2020-05-12",
     scope: "Operator disclosure covering multiple services.",
     finding: "PBS describes saving game state, measuring use and working with analytics providers. It says it does not use children’s personal information for marketing or online ads.",
-    practicalStep: "Before clearing a child’s site data, check whether they need saved progress. PBS warns that disabling storage can affect features.",
+    practicalStep: "Play signed out with tracking protection enabled. If progress matters, check how the game saves before clearing site data or choosing a disposable session.",
     sourceUpdate: { date: "2024-01-22", publisher: "Internet Safety Labs",
       url: "https://internetsafetylabs.org/blog/research/comscore-cross-site-tracker-found-in-pbskids-org/",
       note: "Internet Safety Labs reported the removal of ScorecardResearch from PBS Kids. Its earlier finding cannot establish current tracking." },
@@ -276,8 +277,9 @@ export const studies: Study[] = [
     source: "https://www.target.com/c/target-privacy-policy/-/N-4sr7p", locator: "Linking and Merging Data · Cookies, Tracking, and Interest-Based Advertising",
     scope: "Operator disclosure about browsing, shopping and advertising.",
     finding: "Target describes advertising based on browsing and shopping as well as possible links across devices.",
-    practicalStep: "Target describes a browser-specific, cookie-based ad opt-out. If you clear cookies, recheck the opt-out afterward. " +
-      "It may fail when third-party cookies are blocked and does not cover every form of linking.",
+    practicalStep: "Hide the ad if the ad menu allows it. Avoid wiping a shared browser. Target describes a Digital Advertising Alliance " +
+      "opt-out that relies on third-party cookies in that browser. If you clear cookies, recheck the opt-out afterward. " +
+      "Blocking can affect that method. Keep protections on and review account choices separately.",
     limit: "No specific product, ad or account was tested. This policy cannot explain why someone saw an ad." },
   { domain: "etsy.com", id: "pages-etsy", action: "visit", title: "Facebook signals across Etsy pages",
     kind: "external", coverage: "partial", publisher: "Ghostery WhoTracks.Me", measured: null,
@@ -290,7 +292,35 @@ export const studies: Study[] = [
     source: "https://www.ghostery.com/whotracksme/websites/tiktok.com", locator: "Tracker list · frequency on domain subpages",
     scope: "Rolling website observations. No fixed measurement date supplied.",
     finding: "Ghostery identified TikTok Analytics on website page loads.",
-    limit: "No matched app comparison, signed-out test or measurement of the same person across devices." }
+    limit: "No matched app comparison, signed-out test or measurement of the same person across devices.", guide: "app_or_web" },
+  { domain: "tiktok.com", id: "video-tiktok", action: "video", title: "Watching on the web and in the app",
+    kind: "statement", coverage: "context", publisher: "TikTok USDS Joint Venture", reviewed: "2026-12-29",
+    source: "https://t.tiktok.com/legal/page/us/privacy-policy/en", locator: "US Privacy Policy · Scope and Automatically Collected Information",
+    measured: null, published: "2026-12-21", scope: "US policy covering websites and apps that link to it.",
+    finding: "TikTok describes collecting content interactions, usage duration and device information across its services.",
+    practicalStep: "Using the website cannot stop tracking. Stay signed out where possible and deny unnecessary browser permissions.",
+    limit: "No paired test of the app and website, individual account or signed-out playback.", guide: "app_or_web" },
+  { domain: "instagram.com", id: "ads-instagram", action: "shopping", title: "Why an ad was shown",
+    kind: "statement", coverage: "context", publisher: "Meta", reviewed: "2026-12-29",
+    source: "https://about.fb.com/news/2023/02/increasing-our-ads-transparency/", locator: "Increasing Our Ads Transparency · Instagram updates and ad preferences",
+    measured: null, published: "2023-02-14", scope: "Meta’s description of its ad explanation tool, including Instagram updates through April 2025.",
+    finding: "Meta says the explanation can summarize how activity on and off its services informs ad selection.",
+    practicalStep: "Open “Why am I seeing this ad?” if available. Review your ad preferences there. Keep the explanation private.",
+    limit: "An explanation cannot establish a transfer from a particular shop or which event caused the ad." },
+  { domain: "khanacademy.org", id: "video-khan", action: "video", title: "Troubleshooting a lesson video",
+    kind: "statement", coverage: "context", publisher: "Khan Academy", reviewed: "2026-12-29",
+    source: "https://support.khanacademy.org/hc/en-us/articles/202487500-Why-are-Khan-Academy-videos-not-playing-for-me", locator: "Playback help · steps 1 and 2",
+    measured: null, published: "2021-09-20", scope: "Help Center guidance on video playback.",
+    finding: "Khan Academy recommends checking available bandwidth and whether the browser is up to date and supported.",
+    practicalStep: "Try a lesson and check playback and progress with protection enabled before considering any exception.",
+    limit: "No observation of a lesson, a child’s account or how a particular blocker affects playback.", guide: "broken_page" },
+  { domain: "weather.gov", id: "forecast-location", action: "visit", title: "Local forecasts without GPS",
+    kind: "statement", coverage: "context", publisher: "National Weather Service", reviewed: "2026-12-29",
+    source: "https://www.weather.gov/", locator: "Local forecast by city and state or ZIP code",
+    measured: null, scope: "The US forecast lookup on the homepage.",
+    finding: "The National Weather Service offers a manual city and state or ZIP code field.",
+    practicalStep: "Try a city and state. Keep a working warning channel before changing apps or permissions.",
+    limit: "No location was entered. This does not compare an app, measure location sharing or test warning delivery.", guide: "location" }
 ];
 
 export function studiesFor(domain: string, action?: Action) {

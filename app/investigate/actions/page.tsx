@@ -3,6 +3,7 @@ import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
 import { actions, actionNames, browserGuides, browserRows, browserStudy, studies, studyReview, type Study } from "@/lib/v3/cases/action-studies";
 import { activityCoverage } from "@/lib/v3/cases/action-evidence";
+import { stepsPath } from "@/lib/v3/cases/privacy-steps";
 import "@/app/_design/reading-imports";
 
 export const dynamic = "force-static";
@@ -72,6 +73,7 @@ function RecordDetails({ study: s }: { study: Study }) {
       <a href={s.sourceUpdate.url} rel="noreferrer">{s.sourceUpdate.publisher} update · {s.sourceUpdate.date}</a>
       {" · "}{s.sourceUpdate.note}</p>}
     {s.practicalStep && <p><strong>What you can do</strong> · {s.practicalStep}</p>}
+    {s.guide && <p><a href={sitePagesBasePath() + stepsPath + "#" + s.guide}>Check the steps and possible side effects</a></p>}
     <p><a href={s.source} rel="noreferrer">{s.publisher}</a> · {s.locator}</p>
     {s.rows && <details><summary>Check the source rows</summary>
       <ul>{s.rows.map(row => <li key={row}><code>{row}</code></li>)}</ul>
@@ -92,6 +94,7 @@ export default function ActionsPage() {
         <p>A homepage can load analytics before you choose anything. To check what happens next,
           look for the exact action you care about. Each finding links to its original source.</p>
         <nav className="status-actions" aria-label="Browse by activity">
+          <a href={base + stepsPath}>Practical privacy steps</a>
           <a href={"#" + browserStudy.id}>Cookies and browsing history</a>
           {order.map(a => <a key={a} href={"#" + a}>{actionNames[a]}</a>)}
           <a href="#earlier">Earlier visits</a>

@@ -1,0 +1,51 @@
+/* Keep the task list and the steps readable without client-side state. */
+.da.da.da .privacy-steps nav ol {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: task;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0 28px;
+  font: 500 var(--a-t-body) / 1.35 var(--a-sans);
+}
+
+.da.da.da .privacy-steps nav ol li {
+  display: flex;
+  align-items: baseline;
+  counter-increment: task;
+  margin: 0;
+  border-top: 1px solid var(--a-rule);
+}
+
+.da.da.da .privacy-steps nav ol a {
+  flex: 1;
+  min-height: 44px;
+  padding: 12px 0;
+}
+
+.da.da.da .privacy-steps nav ol li::before {
+  content: counter(task, decimal-leading-zero);
+  min-width: 2rem;
+  color: var(--a-carbon);
+  font: 400 var(--a-t-small) / 1.4 var(--a-mono);
+}
+
+.da.da.da .privacy-steps .legal-section {
+  border-top: 1px solid var(--a-rule);
+  padding-top: 24px;
+  scroll-margin-top: 14px;
+}
+
+.da.da.da .privacy-steps .legal-section dl {
+  padding-left: 20px;
+  border-left: 2px solid var(--a-prussian);
+}
+
+.da.da.da .privacy-steps .legal-section dt {
+  font: 650 var(--a-t-small) / 1.45 var(--a-sans);
+}
+
+.da.da.da .privacy-steps .legal-section details {
+  margin-top: 22px;
+}

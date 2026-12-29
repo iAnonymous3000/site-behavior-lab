@@ -38,7 +38,7 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   const index = agentIndex();
   assert.equal(index.questions.length, 10);
   assert.equal(index.scans.length, publications.length);
-  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate", "check_action", "browser_controls"]);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose", "coverage", "aggregate", "check_action", "browser_controls", "privacy_steps"]);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
     !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
   const ids = new Set<string>();
@@ -231,6 +231,100 @@ test("each activity has one citable record with a publisher and an explicit scop
   assert.equal((await invoke("check_action", { domain: "target.com", action: "shopping" })).studyCoverage, "context");
   assert.equal((await invoke("check_action", { domain: "youtube.com", action: "video" })).studyCoverage, "partial");
   assert.deepEqual((await invoke("check_action", { domain: "clevelandclinic.org", action: "consent" })).studies, []);
+});
+
+test("privacy steps take one fixed goal and never need a URL, a log or a personal account", async () => {
+  const spec = tools.find(t => t.name === "privacy_steps");
+  assert.ok(spec);
+  assert.deepEqual(spec.inputSchema.required, ["goal"]);
+  const { enum: goals } = spec.inputSchema.properties.goal as { enum: string[] };
+  const index = agentIndex();
+  assert.deepEqual(index.privacySteps.map(g => g.goal), goals);
+  assert.equal(goals.length, new Set(goals).size);
+  for (const [i, goal] of goals.entries()) {
+    const step = await invoke("privacy_steps", { goal });
+    assert.equal(step.kind, "guidance");
+    assert.equal(step.url, "https://sitebehavior.org/investigate/privacy-steps/#" + goal);
+    assert.ok(step.title && step.risk && step.first && step.check && step.limit && step.reviewed);
+    assert.ok(!("measured" in step) && !("domain" in step) && !("studyCoverage" in step));
+    assert.ok(step.sources.length && step.sources.every((s: { title: string; url: string }) =>
+      s.title && s.url.startsWith("https://")));
+    assert.deepEqual(step, index.privacySteps[i]);
+  }
+  const secret = "private-marker";
+  for (const args of [{}, { goal: "__proto__" }, { goal: "toString" }, { goal: null }, { goal: [goals[0]] },
+    { goal: " " + goals[0] }, { goal: "https://example.org/" + secret }, { goal: goals[0], domain: secret },
+    { goal: "share_logs", log: secret }, { goal: "search_text", query: secret }]) {
+    const { result } = await (await post(call("privacy_steps", args))).json();
+    assert.equal(result.isError, true);
+    assert.ok(!JSON.stringify(result).includes(secret));
+  }
+});
+
+test("a less disruptive action, a check and its limits travel together, even on a missing study", async () => {
+  const step = (goal: string) => invoke("privacy_steps", { goal });
+  const action = (domain: string, action: string) => invoke("check_action", { domain, action });
+  const controls = await invoke("browser_controls", {});
+  const history = await step("shared_history");
+  assert.match(history.first, /only.*entr/i);
+  assert.match(history.check, /sync/i);
+  assert.deepEqual(controls.guidance, [history, await step("site_reset")]);
+  const ads = await step("repeat_ads");
+  assert.match(ads.first, /hide|block/i);
+  assert.match(ads.check, /opt-out/);
+  const retailer = await action("www.target.com", "shopping");
+  assert.deepEqual(retailer.guidance, [ads]);
+  assert.match(retailer.studies[0].practicalStep, /Digital Advertising Alliance/);
+  assert.deepEqual((await invoke("fetch", { id: "shopping-target" })).guidance, [ads]);
+  const form = await action("target.com", "form");
+  assert.deepEqual(form.guidance, [await step("search_text")]);
+  assert.doesNotMatch(JSON.stringify(form.guidance), /retailer|advertising alliance/i);
+  assert.equal(form.typing.observedTransmissions, null);
+  const game = await action("no-study.example.org", "game");
+  assert.equal(game.studyCoverage, "missing");
+  assert.deepEqual(game.studies, []);
+  assert.deepEqual(game.guidance, [await step("game_progress")]);
+  assert.match(game.guidance[0].risk, /progress/i);
+  assert.doesNotMatch(JSON.stringify(game), /no-study|pbskids|ScorecardResearch/i);
+  assert.equal((await invoke("lookup", { domain: "no-study.example.org" })).guidance, undefined);
+  const choice = await step("cookie_choice");
+  assert.match(choice.check, /reopen/i);
+  for (const [domain, supported] of [["bbc.com", true], ["unknown.example.org", false]] as const) {
+    const comparison = await invoke("compare", { domain, condition: "consent" });
+    assert.equal(comparison.supported, supported);
+    assert.deepEqual(comparison.guidance, [choice]);
+  }
+  const share = await step("share_logs");
+  assert.match(share.risk, /sanitized/i);
+  assert.match(share.first, /local|on your device/i);
+  assert.match((await step("app_or_web")).risk, /cannot stop|does not stop/i);
+  assert.match((await step("location")).check, /alert/i);
+});
+
+test("corrections survive lookup and follow the right site without promoting documentation to measurements", async () => {
+  const pbs = await invoke("lookup", { domain: "www.pbskids.org" });
+  const correction = (await invoke("fetch", { id: "games-pbskids" })).metadata.sourceUpdate;
+  assert.deepEqual(pbs.sourceUpdates, [correction]);
+  for (const answer of [await invoke("fetch", { id: pbs.baseline.id }),
+    await invoke("check_action", { domain: "pbskids.org", action: "game" })]) {
+    assert.deepEqual(answer.sourceUpdates, [correction]);
+    assert.equal(answer.guidance[0].goal, "game_progress");
+  }
+  for (const domain of ["other.pbskids.org", "pbskids.org.example.org", "pbs.org"]) {
+    const other = await invoke("lookup", { domain });
+    assert.ok(!other.sourceUpdates && !other.guidance);
+  }
+  for (const [domain, action, goal] of [["khanacademy.org", "video", "broken_page"],
+    ["instagram.com", "shopping", "repeat_ads"], ["weather.gov", "visit", "location"],
+    ["tiktok.com", "video", "app_or_web"]]) {
+    const result = await invoke("check_action", { domain, action });
+    assert.equal(result.studyCoverage, "context");
+    assert.ok(result.studies.every((s: { measured: string | null }) => s.measured === null));
+    assert.deepEqual(result.guidance, [await invoke("privacy_steps", { goal })]);
+    const lookup = await invoke("lookup", { domain });
+    assert.ok(lookup.guidance.some((g: { goal: string }) => g.goal === goal));
+  }
+  assert.equal((await invoke("check_action", { domain: "clevelandclinic.org", action: "article" })).studyCoverage, "missing");
 });
 
 test("browser controls reconstruct both rounds without attributing a visit to another website", async () => {

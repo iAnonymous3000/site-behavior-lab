@@ -375,6 +375,24 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     assert.ok(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth + 1),
       "Activity studies must reflow at 320px");
     await checkAccessibility(page, "mobile activity library");
+    await page.getByRole("link", { name: "Practical privacy steps", exact: true }).click();
+    const tasks = page.getByRole("navigation", { name: "Choose a privacy task" });
+    const ads = tasks.getByRole("link", { name: "Limit ads for a product you viewed" });
+    await ads.focus();
+    await ads.press("Enter");
+    await page.waitForURL("**/investigate/privacy-steps/#repeat_ads");
+    const advice = page.locator("#repeat_ads");
+    assert.ok(await advice.getByText(/recheck any cookie-based opt-out/).isVisible());
+    await advice.locator("summary").press("Enter");
+    await advice.getByRole("link", { name: /AdChoices/ }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "Privacy steps must reflow at 320px with sources open");
+    await checkAccessibility(page, "mobile privacy steps");
+    await advice.getByRole("link", { name: "Back to all tasks" }).click();
+    await page.waitForURL("**/investigate/privacy-steps/#tasks");
+    await page.setViewportSize({ width: 1280, height: 960 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await checkAccessibility(page, "privacy steps");
     assert.deepEqual(external, []);
   } finally { await context.close(); }
 }

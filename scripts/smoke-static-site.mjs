@@ -2181,6 +2181,20 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
     }
   }
   const activityPage = await readFile(path.join(outDir, "investigate", "actions", "index.html"), "utf8");
+  const stepsPath = "/investigate/privacy-steps/";
+  const stepsPage = await readFile(path.join(outDir, "investigate", "privacy-steps", "index.html"), "utf8");
+  const stepsTool = reviews.tools.find(t => t.name === "privacy_steps");
+  const goals = stepsTool?.inputSchema.properties.goal.enum;
+  if (!goals?.length || !stepsTool.annotations.readOnlyHint || !guide.includes("privacy_steps") ||
+      !guide.includes(stepsPath) || !discovery.includes(stepsPath) || !activityPage.includes(stepsPath) ||
+      goals.length !== reviews.privacySteps?.length) fail("missing privacy guide or MCP goals");
+  for (const [i, step] of reviews.privacySteps.entries()) {
+    if (step.kind !== "guidance" || step.goal !== goals[i] || step.url !== "https://sitebehavior.org" + stepsPath + "#" + step.goal ||
+        !stepsPage.includes('id="' + step.goal + '"') || !stepsPage.includes('href="#' + step.goal + '"') ||
+        step.sources.some(s => !stepsPage.includes('href="' + s.url.replaceAll("&", "&amp;") + '"'))) {
+      fail("missing privacy task or source for " + step.goal);
+    }
+  }
   if (!reviews.tools.some(tool => tool.name === "check_action") || !guide.includes("check_action") ||
       !reviews.actionStudies?.length || !reviews.archivedVisits?.length ||
       reviews.coverage.activities.archive.attempted !== reviews.archivedVisits.length) {

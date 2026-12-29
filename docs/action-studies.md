@@ -5,6 +5,28 @@ The [activity library](https://sitebehavior.org/investigate/actions/) and the
 reviewed set of studies. The connector reads the same local snapshot. It
 cannot open a target, accept a cookie, submit text or read a private file.
 
+## Help someone choose a privacy step
+
+Use [practical privacy steps](https://sitebehavior.org/investigate/privacy-steps/)
+for a decision. The read-only `privacy_steps` tool accepts one fixed goal,
+for example `{"goal":"repeat_ads"}`. Pick a goal from the advertised enum.
+Never supply a URL, screen capture, account, real search or log. The static
+page, tool and `privacySteps` in the index share the same reviewed text.
+
+Start with the risk and the least disruptive action. Explain what to check
+afterward and where the protection ends. For example, hiding an ad,
+removing a single history item and deleting site data do different things.
+Clearing a shared browser can erase someone else's preferences. A choice
+stored in a cookie may need to be set again.
+
+The optional `guidance` array in a site or activity result is separate
+from the findings. An untested game can still have general advice on
+preserving a save. The advice does not change `studyCoverage`. Check any
+`sourceUpdates` before citing an older observation. A dated removal update
+does not establish what a new visit would find. The four additional records
+for forecast location, lesson playback, ad explanations and video usage are
+operator documentation. They add no measured visits or eligible comparisons.
+
 ## Read the evidence
 
 - Use `lookup` for one public domain. For a homepage observation, inspect

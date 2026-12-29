@@ -74,6 +74,10 @@ export default function AgentsPage() {
             <li>Use <code>browser_controls</code> with no arguments to see{" "}
               <a href={base + "/investigate/actions/#reading-history"}>what stayed on a shared computer</a> after
               closing a tab or clearing browser data. The experiment used the Lab’s own pages.</li>
+            <li>For <a href={base + "/investigate/privacy-steps/"}>practical privacy steps</a>, use{" "}
+              <code>privacy_steps</code> with one goal such as <code>shared_history</code> or <code>repeat_ads</code>.
+              Keep screenshots, network logs and personal details private. Check <code>sourceUpdates</code> for later
+              corrections. Keep <code>guidance</code> separate from measured results.</li>
             <li>Use <code>compare</code> with <code>consent</code>, <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Cite the signal in the visit that tested it. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
             <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}
