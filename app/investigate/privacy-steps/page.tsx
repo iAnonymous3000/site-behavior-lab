@@ -2,6 +2,7 @@ import { SiteChrome } from "@/app/_components/site-chrome";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
 import { privacyGoals, privacyStep, stepsPath, stepsReviewed } from "@/lib/v3/cases/privacy-steps";
+import { localChecks } from "@/lib/v3/cases/privacy-outcomes";
 import "@/app/_design/reading-imports";
 import "./steps.css";
 
@@ -14,6 +15,19 @@ export const metadata = publicPageMetadata({
 
 const steps = privacyGoals.map(privacyStep);
 
+function BrowserCheck({ goal }: { goal: typeof steps[number]["goal"] }) {
+  const test = localChecks.cases.find(c => c.goal === goal);
+  if (!test) return null;
+  return <details className="browser-check">
+    <summary>What happened in our browser test?</summary>
+    <p>{test.finding}</p>
+    <p>We tried each procedure twice on synthetic pages in fresh Chromium {localChecks.chromium} profiles.
+      We did not test any real accounts or websites.</p>
+    <p><a href={sitePagesBasePath() + new URL(localChecks.source).pathname}>Read both rounds (JSON)</a>
+      {" · "}Sample rows {test.rows.map(p => p.split("/").at(-1)).join(", ")} (counting from zero)</p>
+  </details>;
+}
+
 export default function PrivacyStepsPage() {
   const base = sitePagesBasePath();
   return <SiteChrome activePath="/investigate/" shellClassName="da">
@@ -21,8 +35,8 @@ export default function PrivacyStepsPage() {
       <header className="legal-header" id="tasks">
         <p className="eyebrow">Practical privacy · Reviewed <time dateTime={stepsReviewed}>{stepsReviewed}</time></p>
         <h1>Before you change a setting</h1>
-        <p>Choose what you want to do. Each guide explains what you could lose, what to try first
-          and how to check the result. You can read it without sharing a site or a file.</p>
+        <p>Choose a task to see what to try first, what you could lose and how to check the result.
+          Keep screenshots, browsing history and account details on your device.</p>
         <nav aria-label="Choose a privacy task">
           <ol>{steps.map(s => <li key={s.goal}><a href={"#" + s.goal}>{s.title}</a></li>)}</ol>
         </nav>
@@ -36,6 +50,7 @@ export default function PrivacyStepsPage() {
           <dt>Check the result</dt><dd>{s.check}</dd>
           <dt>What this leaves open</dt><dd>{s.limit}</dd>
         </dl>
+        <BrowserCheck goal={s.goal} />
         <details>
           <summary>Sources for this advice</summary>
           <ul>{s.sources.map(ref => <li key={ref.url}>

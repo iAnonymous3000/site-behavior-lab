@@ -1,9 +1,9 @@
 import { SiteChrome } from "@/app/_components/site-chrome";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
-import { actions, actionNames, browserGuides, browserRows, browserStudy, studies, studyReview, type Study } from "@/lib/v3/cases/action-studies";
+import { actions, actionNames, browserGuides, browserRows, browserStudy, guideFor, studies, studyReview, type Study } from "@/lib/v3/cases/action-studies";
 import { activityCoverage } from "@/lib/v3/cases/action-evidence";
-import { stepsPath } from "@/lib/v3/cases/privacy-steps";
+import { privacyStep, stepsPath } from "@/lib/v3/cases/privacy-steps";
 import "@/app/_design/reading-imports";
 
 export const dynamic = "force-static";
@@ -63,6 +63,8 @@ function ReadingResults() {
 }
 
 function RecordDetails({ study: s }: { study: Study }) {
+  const goal = guideFor(s);
+  const advice = goal && privacyStep(goal);
   return <article id={s.id}>
     <h3>{s.domain} · {s.title}</h3>
     <p className="eyebrow">{labels[s.coverage]} · {s.measured ? s.measured.slice(0, 10) :
@@ -73,8 +75,13 @@ function RecordDetails({ study: s }: { study: Study }) {
       <a href={s.sourceUpdate.url} rel="noreferrer">{s.sourceUpdate.publisher} update · {s.sourceUpdate.date}</a>
       {" · "}{s.sourceUpdate.note}</p>}
     {s.practicalStep && <p><strong>What you can do</strong> · {s.practicalStep}</p>}
-    {s.guide && <p><a href={sitePagesBasePath() + stepsPath + "#" + s.guide}>Check the steps and possible side effects</a></p>}
     <p><a href={s.source} rel="noreferrer">{s.publisher}</a> · {s.locator}</p>
+    {advice && <details>
+      <summary>Privacy checklist · {advice.title}</summary>
+      <p>{advice.risk}</p>
+      <ol>{advice.checklist.map(item => <li key={item}>{item}</li>)}</ol>
+      <p><a href={sitePagesBasePath() + stepsPath + "#" + advice.goal}>See limits, checks and sources</a></p>
+    </details>}
     {s.rows && <details><summary>Check the source rows</summary>
       <ul>{s.rows.map(row => <li key={row}><code>{row}</code></li>)}</ul>
       <p>SHA-256 <code>{s.sha256}</code></p>

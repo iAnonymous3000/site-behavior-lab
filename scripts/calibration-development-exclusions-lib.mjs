@@ -368,6 +368,7 @@ export const DEVELOPMENT_EXCLUSION_SCOPE = Object.freeze([
 export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "public/.well-known/": "this site's own security.txt",
   "public/_headers": "this site's own response headers",
+  "public/verification/privacy-outcomes-2026-12-29.json": "offline browser outcomes on synthetic in-memory pages only",
   "public/verification/policy-direct-v10.json": "invented notice and closed loopback study only",
   "public/verification/policy-qualified-v10.json": "second synthetic notice on the same local fixture",
   "public/verification/policy-examples-v10.json": "texts and server counts for the two loopback policy examples only",
@@ -397,6 +398,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/calibration-censoring/": "analysis code and findings over public/reports, which is read",
   "research/measurement-candidate/": "policy and definition artifacts; no site list",
   "research/reader-actions/capture.mjs": "capture code only. The recorded subject is read from the published reader study",
+  "research/privacy-outcomes/replay.mjs": "disposable profiles on reserved test origins with no live targets",
   "research/ops-evidence/": "operations notes; no site list",
   "research/production-deployments/": "signed records of this project's own scanner deployments; no site",
   "research/ops-receipts/r2-lifecycle-readback.json": "storage lifecycle receipt; no site",

@@ -252,7 +252,7 @@ export const studies: Study[] = [
     locator: "Use of information, third parties and collection technologies", measured: null, published: "2020-05-12",
     scope: "Operator disclosure covering multiple services.",
     finding: "PBS describes saving game state, measuring use and working with analytics providers. It says it does not use children’s personal information for marketing or online ads.",
-    practicalStep: "Play signed out with tracking protection enabled. If progress matters, check how the game saves before clearing site data or choosing a disposable session.",
+    practicalStep: "Play signed out with tracking protection enabled. Closing a private session or clearing data can lose saved levels. Reopen a test save in the same profile before relying on it.",
     sourceUpdate: { date: "2024-01-22", publisher: "Internet Safety Labs",
       url: "https://internetsafetylabs.org/blog/research/comscore-cross-site-tracker-found-in-pbskids-org/",
       note: "Internet Safety Labs reported the removal of ScorecardResearch from PBS Kids. Its earlier finding cannot establish current tracking." },
@@ -277,8 +277,8 @@ export const studies: Study[] = [
     source: "https://www.target.com/c/target-privacy-policy/-/N-4sr7p", locator: "Linking and Merging Data · Cookies, Tracking, and Interest-Based Advertising",
     scope: "Operator disclosure about browsing, shopping and advertising.",
     finding: "Target describes advertising based on browsing and shopping as well as possible links across devices.",
-    practicalStep: "Hide the ad if the ad menu allows it. Avoid wiping a shared browser. Target describes a Digital Advertising Alliance " +
-      "opt-out that relies on third-party cookies in that browser. If you clear cookies, recheck the opt-out afterward. " +
+    practicalStep: "Hide the ad from its menu. Do not wipe a shared browser. Target describes a Digital Advertising Alliance " +
+      "opt-out that relies on third-party cookies in that browser. If you already cleared them, recheck the opt-out and repeat it if missing. " +
       "Blocking can affect that method. Keep protections on and review account choices separately.",
     limit: "No specific product, ad or account was tested. This policy cannot explain why someone saw an ad." },
   { domain: "etsy.com", id: "pages-etsy", action: "visit", title: "Facebook signals across Etsy pages",
@@ -305,7 +305,10 @@ export const studies: Study[] = [
     source: "https://about.fb.com/news/2023/02/increasing-our-ads-transparency/", locator: "Increasing Our Ads Transparency · Instagram updates and ad preferences",
     measured: null, published: "2023-02-14", scope: "Meta’s description of its ad explanation tool, including Instagram updates through April 2025.",
     finding: "Meta says the explanation can summarize how activity on and off its services informs ad selection.",
-    practicalStep: "Open “Why am I seeing this ad?” if available. Review your ad preferences there. Keep the explanation private.",
+    practicalStep: "Open “Why am I seeing this ad?” if available. Keep the explanation on your device. No screenshot is needed. Check ad preferences to limit personalization.",
+    sourceUpdate: { date: "2026-06-09", publisher: "Meta",
+      url: "https://about.fb.com/news/2026/06/better-personalization-and-changes-to-controls-for-your-activity-from-other-businesses/",
+      note: "Meta announced it was retiring “Your activity off Meta technologies”. Look for “Activity from other businesses” where available. Changing personalization does not establish that collection stopped." },
     limit: "An explanation cannot establish a transfer from a particular shop or which event caused the ad." },
   { domain: "khanacademy.org", id: "video-khan", action: "video", title: "Troubleshooting a lesson video",
     kind: "statement", coverage: "context", publisher: "Khan Academy", reviewed: "2026-12-29",
@@ -325,4 +328,13 @@ export const studies: Study[] = [
 
 export function studiesFor(domain: string, action?: Action) {
   return studies.filter(s => sameWebsiteName(domain, s.domain) && (!action || s.action === action));
+}
+
+const byActivity: Partial<Record<Action, PrivacyGoal>> = {
+  consent: "cookie_choice", article: "private_reading", form: "search_text",
+  search: "search_text", game: "game_progress", shopping: "repeat_ads"
+};
+
+export function guideFor(study: Pick<Study, "action" | "guide">) {
+  return study.guide ?? byActivity[study.action];
 }

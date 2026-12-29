@@ -49,3 +49,8 @@
 .da.da.da .privacy-steps .legal-section details {
   margin-top: 22px;
 }
+
+.da.da.da .privacy-steps .browser-check {
+  border-block: 1px solid var(--a-rule);
+  padding-block: 14px;
+}

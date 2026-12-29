@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import readerStudy from "../public/verification/reader-actions-2026-12-29.json";
+import outcomes from "../public/verification/privacy-outcomes-2026-12-29.json";
 import type { NetworkRequestRecord } from "./types";
 import { actionNames, choiceResult, studies, studyPage } from "./v3/cases/action-studies";
 import type { ScanReportV3 } from "./v3/schema";
@@ -261,6 +262,179 @@ test("privacy steps take one fixed goal and never need a URL, a log or a persona
   }
 });
 
+test("public task words lead to fetchable advice without inventing a study or reflecting inputs", async () => {
+  const index = agentIndex();
+  assert.ok(index.appDescription.includes("Read-only"));
+  assert.equal(new Set(tools.map(t => t.title)).size, tools.length);
+  const topics = {
+    shared_history: "recently closed tabs", repeat_ads: "hide an ad", keep_opt_out: "opted out",
+    site_reset: "reset one site", cookie_choice: "cookie preferences", game_progress: "save games",
+    private_reading: "work computer", search_text: "address bar autocomplete",
+    broken_page: "blocked player", app_or_web: "browser versus app", location: "background location",
+    share_logs: "upload my screenshot"
+  };
+  assert.deepEqual(Object.keys(topics).sort(), index.privacySteps.map(g => g.goal).sort());
+  for (const guide of index.privacySteps) {
+    const query = topics[guide.goal] + " reserved-marker";
+    const result = await invoke("search", { query });
+    assert.deepEqual(result.guidance, [guide]);
+    assert.ok(!JSON.stringify(result).includes("reserved-marker"));
+    assert.ok(!result.results.some((s: { id: string }) => s.id === guide.id));
+    const doc = await invoke("fetch", { id: guide.id });
+    assert.equal(doc.metadata.kind, "guidance");
+    assert.equal(doc.metadata.source, guide.url);
+    assert.ok(!("measured" in doc.metadata) && !("domain" in doc.metadata));
+    assert.deepEqual(doc.guidance, [guide]);
+    assert.equal(guide.checklist.length, 3);
+    assert.ok(guide.checklist.every(step => step.length <= 80));
+    for (const step of [guide.risk, ...guide.checklist, guide.first, guide.check, guide.limit]) assert.ok(doc.text.includes(step));
+  }
+  for (const query of ["unrelated question", "how to take a screenshot", "JavaScript promises", "reject all edits",
+    "user@example.org network log", "example.org/private opt out", "a.example.org b.example.org saved games"]) {
+    assert.equal((await invoke("search", { query })).guidance, undefined);
+  }
+  const gap = await invoke("search", { query: "absent.example.org saved progress" });
+  assert.equal(gap.total, 0);
+  assert.deepEqual(gap.results, []);
+  assert.deepEqual(gap.guidance, [await invoke("privacy_steps", { goal: "game_progress" })]);
+  assert.doesNotMatch(JSON.stringify(gap), /absent|pbskids|comscore/i);
+  const mixed = await invoke("search", { query: "target.com typing" });
+  assert.deepEqual(mixed.guidance, [await invoke("privacy_steps", { goal: "search_text" })]);
+  const ads = await invoke("search", { query: "instagram.com ad explanation" });
+  assert.equal(ads.guidance[0].goal, "repeat_ads");
+  assert.match(ads.sourceUpdates[0].note, /Activity from other businesses/);
+  assert.match((await invoke("search", { query: "pbs kids" })).sourceUpdates[0].note, /removal/);
+  assert.ok(readPublicTool("fetch", { id: "guide-__proto__" }).error);
+});
+
+test("short public topics distinguish saved consent, advertising preferences and unrelated opt-outs", async () => {
+  const topics = [
+    ["analytics opt out", "cookie_choice"], ["cookie rejection", "cookie_choice"],
+    ["opt out of analytics", "cookie_choice"], ["ad privacy", "repeat_ads"],
+    ["ad choices", "keep_opt_out"], ["history item", "shared_history"],
+    ["page history", "shared_history"], ["school video", "broken_page"],
+    ["blocking video", "broken_page"], ["app tracking", "app_or_web"],
+    ["clinic.example.org article", "private_reading"]
+  ];
+  for (const [query, goal] of topics) {
+    const data = await invoke("search", { query });
+    assert.deepEqual(data.guidance, [await invoke("privacy_steps", { goal })], query);
+    if (query.includes("example.org")) assert.equal(data.total, 0);
+  }
+  for (const query of ["newsletter opt-out", "opt out of email", "history books", "write an article"]) {
+    assert.equal((await invoke("search", { query })).guidance, undefined, query);
+  }
+  const both = await invoke("search", { query: "analytics and advertising opt outs" });
+  assert.deepEqual(both.guidance, [await invoke("privacy_steps", { goal: "keep_opt_out" }),
+    await invoke("privacy_steps", { goal: "cookie_choice" })]);
+});
+
+test("unspecified cookie deletion and diagnostic uploads get a precaution before any reset", async () => {
+  for (const query of ["clearing cookies", "delete my cookies", "clear browsing data", "cookie deletion"]) {
+    const result = await invoke("search", { query });
+    assert.deepEqual(result.guidance, [await invoke("privacy_steps", { goal: "keep_opt_out" }),
+      await invoke("privacy_steps", { goal: "cookie_choice" })]);
+  }
+  for (const [query, goal] of [
+    ["clear cookies game progress", "game_progress"], ["cookie refusal clear cookies", "cookie_choice"],
+    ["history title", "shared_history"], ["ad screenshot", "share_logs"], ["HAR upload", "share_logs"],
+    ["upload browser history", "share_logs"], ["send a screenshot to reset site data", "share_logs"]
+  ]) assert.equal((await invoke("search", { query })).guidance[0].goal, goal, query);
+  for (const query of ["delete email", "cookies recipe", "clear app cache", "screenshot dimensions"]) {
+    assert.equal((await invoke("search", { query })).guidance, undefined);
+  }
+});
+
+test("lead with recoverable actions and keep diagnostics private on common entry points", async () => {
+  const optOut = await invoke("privacy_steps", { goal: "keep_opt_out" });
+  assert.match(optOut.risk, /leave cookies alone/);
+  assert.match(optOut.check, /set any missing opt-out again.*reopen/);
+  const ads = await invoke("lookup", { domain: "instagram.com" });
+  assert.match(ads.guidance[0].risk, /Skip clearing.*No screenshot/);
+  assert.match(ads.guidance[0].checklist[0], /screenshots private/);
+  assert.match(optOut.checklist[1], /renew/);
+  assert.match(ads.guidance[0].limit, /cannot prove/);
+  assert.match(ads.sourceUpdates[0].note, /retiring/);
+  const form = await invoke("check_action", { domain: "target.com", action: "form" });
+  assert.match(form.guidance[0].first, /suggestions/);
+  const game = await invoke("fetch", { id: "games-pbskids" });
+  assert.match(game.guidance[0].first, /existing save/);
+  for (const answer of [form, ads, game]) assert.match(answer.privateCheck, /blocked.*screenshot.*private/);
+  assert.equal((await invoke("compare", { domain: "bbc.com", condition: "consent" })).counts.savedStateVerified, false);
+});
+
+test("optional tasks are bounded on site and activity lookups and cannot change measurements", async () => {
+  for (const name of ["lookup", "check_action"]) {
+    const base = name === "lookup" ? { domain: "target.com" } : { domain: "target.com", action: "shopping" };
+    const { guidance: original, ...without } = await invoke(name, base);
+    const { guidance: preferred, ...withTask } = await invoke(name, { ...base, goal: "keep_opt_out" });
+    assert.deepEqual(withTask, without);
+    assert.equal(preferred[0].goal, "keep_opt_out");
+    assert.equal(original[0].goal, "repeat_ads");
+    if (name === "check_action") assert.deepEqual(preferred.slice(1), original);
+    for (const extra of [{ goal: "private-marker" }, { goal: null }, { goal: ["keep_opt_out"] },
+      { goal: "keep_opt_out", note: "private-marker" }, { constructor: "private-marker" }]) {
+      const result = readPublicTool(name, { ...base, ...extra });
+      assert.ok(result.error && !result.error.includes("private-marker"));
+    }
+    assert.ok(readPublicTool(name, { goal: "repeat_ads" }).error);
+  }
+  const unknown = await invoke("check_action", { domain: "absent.example.org", action: "game", goal: "share_logs" });
+  assert.equal(unknown.studyCoverage, "missing");
+  assert.deepEqual(unknown.guidance.map((g: { goal: string }) => g.goal), ["share_logs", "game_progress"]);
+  assert.ok(!JSON.stringify(unknown).includes("pbskids"));
+});
+
+test("local checks trace to two complete, reversed rounds and remain outside the site catalogue", async () => {
+  const index = agentIndex();
+  const checks = index.localChecks;
+  assert.deepEqual((await invoke("browser_controls", {})).localChecks, checks);
+  const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+  assert.equal(digest("public" + new URL(checks.source).pathname), checks.sha256);
+  assert.equal(digest("research/privacy-outcomes/replay.mjs"), outcomes.scriptSha256);
+  assert.doesNotMatch(JSON.stringify(outcomes), /https?:|\.test\b|choice=|Marble toy|\/Users\//);
+  assert.equal(checks.measured, outcomes.completed);
+  const arms = Object.keys(outcomes.procedures);
+  assert.equal(outcomes.samples.length, arms.length * 2);
+  assert.deepEqual(outcomes.samples.map(s => s.arm), [...arms, ...arms.toReversed()]);
+  for (const [i, arm] of arms.entries()) {
+    const first = outcomes.samples[i], second = outcomes.samples.at(-1 - i);
+    assert.equal(first.round, 1);
+    assert.deepEqual(second, { ...first, round: 2 });
+    assert.equal(first.version, checks.chromium);
+    assert.equal(first.arm, arm);
+  }
+  for (const check of checks.cases) {
+    assert.ok(index.privacySteps.some(g => g.goal === check.goal && g.url === check.url));
+    assert.equal(check.rows.length, check.arms.length * 2);
+    for (const row of check.rows) assert.ok(check.arms.some(a => a === outcomes.samples[Number(row.split("/")[2])].arm));
+  }
+  const result = (arm: keyof typeof outcomes.procedures) => outcomes.samples[arms.indexOf(arm)];
+  const preserved = (arm: keyof typeof outcomes.procedures) => {
+    const r = result(arm);
+    return r.otherHistory && r.otherOptOut && r.existingGame;
+  };
+  assert.ok(result("unchanged").giftTitle && result("unchanged").shopOptOut && result("unchanged").dark);
+  assert.ok(!result("history-entry").giftTitle && result("history-entry").shopOptOut && preserved("history-entry"));
+  assert.ok(result("site-cookies").giftTitle && result("site-cookies").dark && !result("site-cookies").shopOptOut);
+  assert.ok(!result("recent-history").otherHistory && !result("recent-history").giftTitle);
+  assert.ok(!result("all-data-restore-target").otherOptOut && !result("all-data-restore-target").existingGame);
+  assert.ok(result("site-cookies-restore").shopOptOut && preserved("site-cookies-restore"));
+  assert.ok(result("reset-site").giftTitle && !result("reset-site").dark && !result("reset-site").shopOptOut && preserved("reset-site"));
+  assert.ok(result("reset-site-restore").shopOptOut && !result("reset-site-restore").dark);
+  assert.ok(result("game-regular").level && result("game-separate").level && preserved("game-separate"));
+  assert.equal(result("game-private").level, false);
+  assert.equal(result("game-cleared").level, false);
+  assert.ok(result("refuse-check").refused);
+  assert.equal(result("refuse-then-clear").refused, false);
+  assert.equal(result("lesson-no-change").played, false);
+  assert.ok(result("lesson-restore").played && result("lesson-restore").protectedAgain);
+  assert.ok(result("lesson-stays-open").played && result("lesson-stays-open").protectedAgain === false);
+  for (const group of [index.coverage, index.actionStudies, index.scans, index.aggregates]) {
+    assert.ok(!JSON.stringify(group).includes(checks.source));
+  }
+});
+
 test("a less disruptive action, a check and its limits travel together, even on a missing study", async () => {
   const step = (goal: string) => invoke("privacy_steps", { goal });
   const action = (domain: string, action: string) => invoke("check_action", { domain, action });
@@ -268,7 +442,7 @@ test("a less disruptive action, a check and its limits travel together, even on 
   const history = await step("shared_history");
   assert.match(history.first, /only.*entr/i);
   assert.match(history.check, /sync/i);
-  assert.deepEqual(controls.guidance, [history, await step("site_reset")]);
+  assert.deepEqual(controls.guidance, [history, await step("site_reset"), await step("keep_opt_out"), await step("game_progress")]);
   const ads = await step("repeat_ads");
   assert.match(ads.first, /hide|block/i);
   assert.match(ads.check, /opt-out/);

@@ -374,6 +374,11 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     assert.equal(new URL(page.url()).hash, "#choices-bbc.com");
     assert.ok(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth + 1),
       "Activity studies must reflow at 320px");
+    const checklist = page.locator('[id="choices-bbc.com"]');
+    await checklist.getByText("Privacy checklist · Keep a cookie refusal in place").press("Enter");
+    assert.equal(await checklist.locator("ol li").count(), 3);
+    assert.ok(await checklist.getByText(/Reopen the page and check/).isVisible());
+    assert.match(await checklist.getByRole("link", { name: "See limits, checks and sources" }).getAttribute("href"), /#cookie_choice$/);
     await checkAccessibility(page, "mobile activity library");
     await page.getByRole("link", { name: "Practical privacy steps", exact: true }).click();
     const tasks = page.getByRole("navigation", { name: "Choose a privacy task" });
@@ -383,13 +388,22 @@ export async function checkActivityStudies(browser, baseUrl, checkAccessibility)
     await page.waitForURL("**/investigate/privacy-steps/#repeat_ads");
     const advice = page.locator("#repeat_ads");
     assert.ok(await advice.getByText(/recheck any cookie-based opt-out/).isVisible());
-    await advice.locator("summary").press("Enter");
+    await advice.getByText("What happened in our browser test?", { exact: true }).press("Enter");
+    await advice.getByRole("link", { name: "Read both rounds (JSON)" }).waitFor();
+    assert.ok(await advice.getByText(/did not test ad delivery/).isVisible());
+    await advice.getByText("Sources for this advice", { exact: true }).press("Enter");
     await advice.getByRole("link", { name: /AdChoices/ }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "Privacy steps must reflow at 320px with sources open");
     await checkAccessibility(page, "mobile privacy steps");
     await advice.getByRole("link", { name: "Back to all tasks" }).click();
     await page.waitForURL("**/investigate/privacy-steps/#tasks");
+    await tasks.getByRole("link", { name: "Keep an advertising opt-out" }).click();
+    await page.waitForURL("**/investigate/privacy-steps/#keep_opt_out");
+    const optOut = page.locator("#keep_opt_out");
+    assert.ok(await optOut.getByText(/set any missing opt-out again/).isVisible());
+    await optOut.getByText("What happened in our browser test?", { exact: true }).press("Enter");
+    assert.ok(await optOut.getByText(/Setting it again restored it/).isVisible());
     await page.setViewportSize({ width: 1280, height: 960 });
     await page.emulateMedia({ colorScheme: "light" });
     await checkAccessibility(page, "privacy steps");

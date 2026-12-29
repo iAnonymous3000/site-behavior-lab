@@ -20,12 +20,77 @@ Clearing a shared browser can erase someone else's preferences. A choice
 stored in a cookie may need to be set again.
 
 The optional `guidance` array in a site or activity result is separate
-from the findings. An untested game can still have general advice on
+from the findings. Each entry puts a short `checklist` next to the risk.
+The same checklist appears alongside relevant studies in the activity
+library. An untested game can still have general advice on
 preserving a save. The advice does not change `studyCoverage`. Check any
 `sourceUpdates` before citing an older observation. A dated removal update
 does not establish what a new visit would find. The four additional records
 for forecast location, lesson playback, ad explanations and video usage are
 operator documentation. They add no measured visits or eligible comparisons.
+
+For a question about a particular site and a decision, `lookup` and
+`check_action` also accept an optional `goal` from the same list. For example,
+`{"domain":"target.com","action":"shopping","goal":"keep_opt_out"}`
+asks for general advice on keeping an opt-out with the shopping evidence.
+The goal cannot change what the visit recorded. With no goal the relevant
+activity can still supply advice. A missing study stays missing.
+
+For topic discovery, try `search` with a phrase such as `cookie preferences`
+or `game progress`. A small English topic list can match up to two tasks.
+The returned guides have their own IDs, such as `guide-game_progress`, for
+`fetch`. They never count toward `results` or `total`. A topic can have
+advice and zero matching studies. Send only public topics. Keep the ad,
+account screen or diagnostic log on the reader's device.
+
+When configuring a client that asks for a description, use
+`appDescription` from the [public index](https://sitebehavior.org/agents/investigations.json).
+Refresh tools after changing the server. Test discovery in a new chat
+without naming a tool. A link found by web search alone cannot show that
+the assistant used the connector.
+
+### Replay a task in a disposable profile
+
+The [browser checks](https://sitebehavior.org/verification/privacy-outcomes-2026-12-29.json)
+are a separate, offline experiment. The guide shows the matching sample
+rows. The index and `browser_controls` expose these as `localChecks`.
+Each case lists the tested procedures, a finding and JSON pointers into
+the source. Never apply these observations to another website.
+
+To reproduce them, use the pinned Node and Playwright versions from
+[local validation](../CONTRIBUTING.md#development) with Chromium installed.
+Run the following from the checkout, separately from `npm run check`.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node research/privacy-outcomes/replay.mjs > /tmp/privacy-outcomes-replay.json
+```
+
+Compare `samples` and `scriptSha256` with the published file. A new run
+has its own completion time. Keep the original evidence intact. A missing
+precondition, timeout or absent history witness stops the run before it
+emits a complete result.
+
+Each of the 27 procedures ran in a fresh Chromium profile twice. The
+second round reversed both procedure and seeding order. The pages use
+reserved test hosts, are served from memory and have no live destination.
+The guarded proxy resolves no outside hosts. Each profile starts with a
+gift visit, another shop page, dark mode in local storage, a game save
+and two first-party cookie choices on different sites. All are recent.
+After the action we check the exact titles and addresses after shutdown,
+then restart the browser to check the stored state. A new level in a
+separate profile is read back in that profile. The public records contain
+booleans, with task-specific fields omitted when the task did not run.
+
+History removal and time ranges use Chromium's own controls. Cookie-only
+removal uses Playwright. A site reset clears storage for one origin through
+the browser protocol. Actual settings menus can group sites differently.
+For a game, a disposable context models closing all private windows.
+A local video test changes a simulated rule for one page and requires a
+decoded frame. The same embed must stay blocked elsewhere. These tests
+cannot show whether an ad disappeared, a business honored a choice, an
+account synchronized, a real lesson worked or a person followed advice.
+They leave recent tabs and server records outside the measurement.
 
 ## Read the evidence
 

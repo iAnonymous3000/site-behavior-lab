@@ -2185,6 +2185,14 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
   const stepsPage = await readFile(path.join(outDir, "investigate", "privacy-steps", "index.html"), "utf8");
   const stepsTool = reviews.tools.find(t => t.name === "privacy_steps");
   const goals = stepsTool?.inputSchema.properties.goal.enum;
+  const checks = reviews.localChecks;
+  if (!checks?.cases?.length || !goals?.includes("keep_opt_out") || !reviews.appDescription ||
+      reviews.tools.some(t => !t.title)) fail("missing browser checks or tool metadata");
+  const controlsPath = new URL(checks.source).pathname;
+  const controlsBytes = await readFile(path.join(outDir, controlsPath));
+  if (createHash("sha256").update(controlsBytes).digest("hex") !== checks.sha256 ||
+      !stepsPage.includes(controlsPath) || checks.cases.some(c => !goals.includes(c.goal) ||
+        !stepsPage.includes(c.finding) || !c.rows.length)) fail("privacy checks differ from the published controls");
   if (!goals?.length || !stepsTool.annotations.readOnlyHint || !guide.includes("privacy_steps") ||
       !guide.includes(stepsPath) || !discovery.includes(stepsPath) || !activityPage.includes(stepsPath) ||
       goals.length !== reviews.privacySteps?.length) fail("missing privacy guide or MCP goals");
