@@ -1809,6 +1809,37 @@ async function main() {
     await narrowReceiptDetails.locator(".evidence-receipt-run").first().waitFor({ state: "visible" });
     await assertNoHorizontalOverflow(page, "open evidence receipt at 320px");
     pass("open evidence receipt fits a 320px viewport");
+
+    await page.goto(`${baseUrl}/plugin/support/`, { waitUntil: "networkidle" });
+    const pluginPage = page.locator("main");
+    const accountNotice = await pluginPage
+      .getByText("Both private reports and public questions require a GitHub account.", { exact: true }).boundingBox();
+    const privateHelp = pluginPage.getByRole("link", { name: "private reporting channel", exact: true });
+    const privateLink = await privateHelp.boundingBox();
+    if (!accountNotice || !privateLink || accountNotice.y + accountNotice.height > privateLink.y ||
+        await privateHelp.getAttribute("href") !== basePath + "/security/") {
+      fail("plugin support must explain the GitHub account requirement before the private reporting link");
+    }
+    const warning = await pluginPage.getByText("Your username and question will be public.", { exact: true }).boundingBox();
+    const publicHelp = pluginPage.getByRole("link", { name: "Ask for help on GitHub", exact: true });
+    const helpLink = await publicHelp.boundingBox();
+    if (!warning || !helpLink || warning.y + warning.height > helpLink.y) {
+      fail("plugin support must warn about public posts before offering the GitHub form");
+    }
+    const helpForm = "https://github.com/iAnonymous3000/site-behavior-lab/issues/new?template=plugin-help.yml";
+    if (await publicHelp.getAttribute("href") !== helpForm) fail("plugin support links to the wrong GitHub form");
+    // Stay on the exported pages. Never open the public issue form in a smoke test.
+    for (const [link, heading] of [
+      ["Terms of use", "Plugin terms of use"],
+      ["Privacy policy", "Plugin privacy policy"],
+      ["Plugin support", "Plugin support"]
+    ]) {
+      await pluginPage.getByRole("link", { name: link, exact: true }).click();
+      await pluginPage.getByRole("heading", { name: heading, level: 1, exact: true }).waitFor({ state: "visible" });
+      await assertNoHorizontalOverflow(page, heading);
+      await assertNoSeriousAxeViolations(page, heading);
+    }
+    pass("plugin help warns before public disclosure and links to terms and privacy at 320px");
     assertHealthy();
     pass("static navigation completed without browser errors, blocked content or same-origin HTTP errors");
   } finally {
@@ -1976,7 +2007,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   assertCanonicalAndSocialUrl(reportHtml, reportUrl, "permanent report");
   assertCanonicalAndSocialUrl(profileHtml, profileUrl, "site profile");
   assertTrailingSlashProfileLinks(reportHtml, "permanent report");
-  for (const route of ["directory", "glossary", "methodology", "privacy", "status", "security", "corrections", "catalog", "agents"]) {
+  for (const route of ["directory", "glossary", "methodology", "privacy", "status", "security", "corrections", "catalog", "agents", "plugin/support", "plugin/privacy", "plugin/terms"]) {
     const routeUrl = `${publicBase}/${route}/`;
     const routeHtml = await readFile(path.join(outDir, route, "index.html"), "utf8");
     assertCanonicalAndSocialUrl(routeHtml, routeUrl, route);
@@ -2038,6 +2069,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   }
   for (const route of [
     "status", "security", "corrections", "catalog", "agents", "v3",
+    "plugin/support", "plugin/privacy", "plugin/terms",
     "corrections/v1-accuracy", "corrections/privacy-replacement", "corrections/policy-hub-reads"
   ]) {
     sitemapUrlEntry(sitemapXml, `${publicBase}/${route}/`);

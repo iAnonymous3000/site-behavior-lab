@@ -7,13 +7,14 @@ import outcomes from "../public/verification/privacy-outcomes-2026-12-29.json";
 import type { NetworkRequestRecord } from "./types";
 import { actionNames, choiceResult, studies, studyPage } from "./v3/cases/action-studies";
 import type { ScanReportV3 } from "./v3/schema";
-import { agentIndex, readPublicTool, tools } from "./v3/cases/catalog";
+import * as catalog from "./v3/cases/catalog";
 import { metrics, summarize } from "./v3/cases/collection";
 import { readAgentReport } from "./v3/agent-reports";
 import { publicMcp } from "./v3/cases/mcp";
 import { cases } from "./v3/cases/questions";
 import { manifestDigest, publications, publicEdition, sourceUrl } from "./v3/cases/library";
 
+const { agentIndex, readPublicTool, tools } = catalog;
 const endpoint = "https://scan.sitebehavior.org/mcp";
 const post = (body: unknown, headers: Record<string, string> = {}) =>
   publicMcp(new Request(endpoint, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
@@ -34,6 +35,81 @@ const version = "2026-07-28";
 const _meta = { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} };
 const protocol = { "mcp-protocol-version": version };
 const modern = (method: string) => ({ jsonrpc: "2.0", id: 0, method, params: { _meta } });
+
+test("the plugin's example answers still have matching evidence and limits", async () => {
+  const site = await invoke("lookup", { domain: "cdc.gov" });
+  const record = site.results.find((item: { id: string }) => item.id === "cdc-before-scroll");
+  assert.ok(record);
+  const search = await invoke("search", { query: "cdc.gov analytics before scroll" });
+  assert.ok(search.results.some((item: { id: string }) => item.id === record.id));
+  const visit = await invoke("fetch", { id: record.id });
+  assert.match(visit.metadata.measured, /^2026-12-19/);
+  assert.match(visit.text, /Request 49.*passive load.*Request 52.*scroll.*HTTP 204/s);
+  assert.match(visit.text, /exact gap is unknown/);
+
+  const study = await invoke("compare", { domain: "bbc.com", condition: "consent" });
+  assert.equal(study.study, "choices-bbc.com");
+  assert.equal(study.studies[0].publisher, "Who Gets My Data");
+  assert.match(study.studies[0].locator, /311255.*2026-12-02/);
+  assert.equal(study.counts.before, 1);
+  assert.equal(study.counts.afterRejectAndReload, 8);
+  assert.equal(study.counts.afterAcceptAndReload, 40);
+  assert.equal(study.counts.savedStateVerified, false);
+
+  const task = { goal: "keep_opt_out" };
+  const steps = await invoke("privacy_steps", task);
+  assert.match(steps.checklist.join(" "), /if it is still on, stop.*renew only the missing choice.*same profile/i);
+  assert.match(steps.limit, /does not prove the site honors it/);
+  assert.match(steps.first, /leave unrelated settings/i);
+  assert.match(steps.finish.yes, /stop/i);
+  assert.match(steps.finish.no, /reopen settings/i);
+  const experiment = await invoke("browser_controls", task);
+  assert.equal(experiment.localChecks.kind, "controlled-experiment");
+  assert.equal(experiment.localChecks.cases[0].goal, task.goal);
+  assert.deepEqual(experiment.localChecks.cases[0].arms, ["unchanged", "site-cookies", "site-cookies-restore"]);
+  const form = await invoke("check_action", { domain: "target.com", action: "form" });
+  assert.equal(form.typing.check.status, "skipped");
+  assert.equal(form.typing.observedTransmissions, null);
+  assert.match(form.guidance[0].checklist[2], /settings or help page/);
+  assert.match(form.guidance[0].check, /own or have permission.*invented text/);
+  const history = await invoke("privacy_steps", { goal: "shared_history" });
+  assert.match(history.checklist.join(" "), /search history again.*recently closed/i);
+});
+
+test("the public connector does not log inputs, results or exception details to the console", async t => {
+  const logs = (["log", "info", "warn", "error", "debug"] as const).map(level =>
+    t.mock.method(console, level, () => {}));
+  await invoke("search", { query: "cdc.gov cookie choice" });
+  await invoke("fetch", { id: "cdc-before-scroll" });
+  const rejected = await post(call("lookup", { domain: "example.org/private-example" }));
+  assert.equal((await rejected.json()).result.isError, true);
+  assert.equal((await post("{")).status, 400);
+  // Simulate a library error with a query in its message. Do not let the
+  // exception reach the hosting provider or send its contents to the client.
+  t.mock.method(catalog, "readPublicTool", (_name: string, args: Record<string, unknown>) => {
+    throw new Error("Test failure processing " + args.query);
+  });
+  const failed = await post(call("search", { query: "synthetic example" }));
+  assert.equal(failed.status, 500);
+  assert.equal(failed.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await failed.json(), {
+    jsonrpc: "2.0", id: "req", error: { code: -32603, message: "Internal error" }
+  });
+  for (const log of logs) assert.equal(log.mock.callCount(), 0);
+});
+
+test("draft plans explain the four public topics and supply no authorization", async () => {
+  const spec = tools.find(t => t.name === "propose")!;
+  assert.deepEqual(spec.inputSchema.required, ["topic"]);
+  const topic = spec.inputSchema.properties.topic as { enum: string[]; description: string };
+  assert.deepEqual(topic.enum, ["signals", "refusal", "policy", "markers"]);
+  for (const name of topic.enum) {
+    assert.ok(topic.description.includes(name));
+    const plan = await invoke("propose", { topic: name });
+    assert.equal(plan.review, "https://sitebehavior.org/investigate/live/#review=" + name);
+    assert.match(plan.permission, /No website, visit or authorization supplied/);
+  }
+});
 
 test("tools are read-only and refer to exactly the same dated evidence as the public reviews", async () => {
   const index = agentIndex();
@@ -204,6 +280,7 @@ test("each activity has one citable record with a publisher and an explicit scop
   assert.deepEqual(absent.studies, []);
   assert.ok(!JSON.stringify(absent).includes("unknown.example.org"));
   const typed = await invoke("check_action", { domain: "target.com", action: "form" });
+  assert.equal(typed.studyCoverage, "missing");
   assert.equal(typed.typing.check.status, "skipped");
   assert.equal(typed.typing.observedTransmissions, null);
   assert.ok(typed.probeSource.rows.length > 0);

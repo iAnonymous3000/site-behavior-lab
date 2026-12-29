@@ -10,7 +10,7 @@ export const dynamic = "force-static";
 export const metadata = publicPageMetadata({
   title: "Privacy & data handling",
   description:
-    "How Site Behavior Lab treats the URLs you scan: what leaves your browser, what is stored, how long it is kept, and what is never collected.",
+    "How Site Behavior Lab handles website visits, reports and questions sent through its read-only plugin. See what is shared, what is stored and your choices.",
   path: "/privacy/"
 });
 
@@ -21,6 +21,7 @@ export default function PrivacyPage() {
       <header className="legal-header">
         <p className="eyebrow">Privacy &amp; data handling</p>
         <h1>How your scans are handled</h1>
+        <p>Using an assistant? <Link href="/plugin/privacy/" prefetch={false}>Read the plugin privacy policy</Link>.</p>
         <p>
           Scan public pages only. Anyone with a live report link can read it. Avoid private links and addresses
           that identify you, even if the sensitive detail is in the host name or path.
@@ -63,10 +64,12 @@ export default function PrivacyPage() {
         <p>
           The optional <Link href="/agents/#connector" prefetch={false}>public evidence connector</Link> runs
           on Cloudflare. Your AI provider can see the prompt, tool calls and results. The Worker receives
-          each call, including search words or a domain, and the calling client’s network information.
+          each call, including general topic words or a domain, and the calling client’s network information.
           The connector matches published entries in memory. It has no search log, does not store the
           arguments and never opens a live website or private case. Providers and infrastructure may keep
           their own records. Do not send sensitive queries, private links, evidence files or credentials.
+          Read the <Link href="/plugin/privacy/" prefetch={false}>plugin privacy policy</Link> for retention,
+          data controls and support.
         </p>
         <p>
           You can use the investigation desk without an AI provider. Opening a public review or source link

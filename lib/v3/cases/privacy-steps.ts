@@ -47,16 +47,16 @@ const steps = {
   keep_opt_out: {
     title: "Keep an advertising opt-out",
     risk: "You can leave cookies alone after opting out. Clearing them can remove a choice saved in this browser.",
-    checklist: ["Leave a working opt-out and its cookies in place.", "If already cleared, renew any missing choice.", "Reopen settings in the same profile. Check the choice privately."],
+    checklist: ["Check the specific opt-out first. If it is still on, stop.", "After clearing cookies, renew only the missing choice and save.", "Reopen settings in the same profile. Check the choice privately."],
     finish: {
       question: "Does the opt-out still show after you reopen settings in this profile?",
       yes: "Stop here. Keep the saved choice and browser protection in place.",
       no: "Set the opt-out again and reopen settings. If it still will not save, check for a supported account option. Avoid weakening protection across sites.",
       example: "The opt-out switches back when I reopen settings in the same profile."
     },
-    first: "Reopen the privacy or ad settings in the same browser profile. If the opt-out still shows and you have no other reason to reset the site, stop here.",
+    first: "Reopen the site’s privacy or ad settings in the same browser profile. Look for the opt-out you chose. If it is still on, stop. Leave unrelated settings and cookies alone.",
     check: "If you already cleared data, set any missing opt-out again, then reopen the settings to confirm it stuck. Check other devices and account settings separately.",
-    limit: "Blocking cookies can prevent some tools from saving a choice. Keep protections on. Check for account or browser signal options the site supports. A choice about ads cannot recall information already shared.",
+    limit: "A saved setting does not prove the site honors it. A separate cookie preference or browser signal alone cannot confirm this opt-out. Blocking cookies can prevent some choices from being saved. Keep protections on. Opting out cannot recall information already shared.",
     sources: [choices, cookies, tracking]
   },
   site_reset: {
@@ -123,15 +123,15 @@ const steps = {
   search_text: {
     title: "Check where your typing goes",
     risk: "Text can leave a browser before you press Enter. A website’s search box and the browser’s address bar can send text to different places.",
-    checklist: ["Check the address bar’s search provider.", "Turn off online suggestions and use local spell check.", "Check site suggestions separately using made-up words."],
+    checklist: ["Check the address bar’s search provider.", "Turn off online suggestions and use local spell check.", "For a website’s own search box, check its settings or help page."],
     finish: {
       question: "Do you know which service provides suggestions for this box?",
       yes: "Keep private terms out of online suggestions. Results and later visits are separate.",
-      no: "Check whether this is the browser address bar or a website’s search field. Use only invented text. Browser settings do not control every website field.",
+      no: "Check whether this is the browser address bar or a website’s search field. If you are unsure where text goes, leave private details out.",
       example: "Suggestions appear in a website search box before I submit."
     },
     first: "Check the address bar’s default search engine. In desktop Chrome, turn off Improve search suggestions to stop sending typed text for those suggestions. Use basic spell check for local spelling suggestions.",
-    check: "Check the actual box you plan to use. A site can run its own suggestions. Avoid typing private details just to test it.",
+    check: "Address bar settings do not control a site’s own suggestions. Keep private text out of the box. Only test a site you own or have permission to test, using invented text.",
     limit: "A search, a sponsored click and a later page load are separate events. Contact with another service on a result page does not establish that it received the query.",
     sources: [{ title: "Chrome · Address bar suggestions", url: "https://support.google.com/chrome/answer/13730681?hl=en&co=GENIE.Platform%3DDesktop" },
       { title: "Chrome · Basic and enhanced spell check", url: "https://support.google.com/chrome/answer/12027911?hl=en" }]
