@@ -11,11 +11,11 @@
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
-      "sha256": "7bdc717465c2d239c2ef56e1ee44b85ca32c8311928fb13511af7ee4567aaa8d"
+      "sha256": "d3bfeb5a6609f8daa7ea88be5d61d45ba2875ccba408c91c73556da20fd023fc"
     },
     "cargoManifest": {
       "path": "tools/adblock-wasm/Cargo.toml",
-      "sha256": "a801e18618ef27af5871b8923da5a287cbe5ec4681a45f587d7ac6d1933d5fd1"
+      "sha256": "5ed978a84e92bd17ed8bd150f6c4f58e00558a09401f803f5a47ef92490dc6b1"
     },
     "trustKernelCargoLock": {
       "path": "tools/trust-kernel/Cargo.lock",
@@ -2537,10 +2537,10 @@
   "cargo": [
     {
       "name": "adblock",
-      "version": "0.13.11",
+      "version": "0.14.0",
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "077325d1b404c72c591c405af2df106a2c293f1d85cf896cfaa87b4f6beb5182",
+      "checksum": "1422320b57de88fa31bc1ffcecc2ef36cc10ed0b999d233ba9e300dd6ac32b47",
       "lockfiles": [
         "tools/adblock-wasm/Cargo.lock"
       ],

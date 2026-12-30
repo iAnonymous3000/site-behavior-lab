@@ -4,6 +4,7 @@ use adblock::resources::{MimeType, Resource, ResourceType};
 use adblock::sourcemap::FilterRuleDebugInfo;
 use adblock::url_parser::parse_url;
 use adblock::Engine;
+use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
 const SOURCE_HEADER_PREFIX: &str = "! ===== source: ";
@@ -48,15 +49,36 @@ fn redirect_name(url: &str) -> Option<&'static str> {
     REDIRECTS.iter().find(|row| row.2 == body).map(|row| row.0)
 }
 
+// adblock-rust has ordinary first/third-party options only. A strict party
+// option compares exact hosts, even for siblings. 0.14 removed the tags which
+// switched these rules per request, so each relation gets its own ruleset.
+// Exceptions, $important and rule priority then apply as in any other set.
+#[derive(Clone, Copy, PartialEq)]
+enum Party {
+    SameHost,
+    OtherHost,
+    // Without a source host neither strict option applies.
+    NoSource,
+}
+
+const PARTIES: [Party; 3] = [Party::SameHost, Party::OtherHost, Party::NoSource];
+
+struct Ruleset {
+    all: Engine,
+    // The main engine returns one winning rule. A competing rule from
+    // another list can hide a match eligible for Standard mode.
+    first_party: Option<Engine>,
+}
+
 /// A compiled adblock engine, built once from newline-separated filter rules
 /// (Brave / EasyList syntax) and then queried per network request.
 #[wasm_bindgen]
 pub struct AdblockEngine {
-    inner: Engine,
-    // The main engine returns one winning rule. A competing rule from
-    // another list can hide a match eligible for Standard mode.
-    first_party: Option<Engine>,
+    // In the order of PARTIES.
+    rulesets: Vec<Ruleset>,
     source_urls: Vec<String>,
+    // The published form of each rewritten rule, by source and line index.
+    strict_rules: HashMap<(u32, u32), String>,
 }
 
 #[wasm_bindgen]
@@ -65,16 +87,22 @@ impl AdblockEngine {
     /// (debug metadata off; kept for low-memory / legacy boolean callers).
     #[wasm_bindgen(constructor)]
     pub fn new(rules: &str) -> AdblockEngine {
-        let mut filter_set = FilterSet::new(false);
-        let mut text = String::new();
-        for line in rules.lines() {
-            add_line(&mut text, line);
-        }
-        filter_set.add_filter_list(text, ParseOptions::default());
+        let rulesets = PARTIES.map(|party| {
+            let mut filter_set = FilterSet::new(false);
+            let mut text = String::new();
+            for line in rules.lines() {
+                add_line(&mut text, line, party);
+            }
+            filter_set.add_filter_list(text, ParseOptions::default());
+            Ruleset {
+                all: with_resources(filter_set),
+                first_party: None,
+            }
+        });
         AdblockEngine {
-            inner: with_resources(filter_set),
-            first_party: None,
+            rulesets: rulesets.into(),
             source_urls: Vec::new(),
+            strict_rules: HashMap::new(),
         }
     }
 
@@ -84,63 +112,48 @@ impl AdblockEngine {
     /// rewritten URL, and Brave Standard vs. Aggressive blocking verdicts.
     #[wasm_bindgen(js_name = newWithDebug)]
     pub fn new_with_debug(rules: &str) -> AdblockEngine {
-        let mut filter_set = FilterSet::new(true);
-        let mut source_urls: Vec<String> = Vec::new();
-        let mut first_party = FilterSet::new(true);
-        let mut add_source = |url: String, chunk: String| {
-            // Preserve source and line positions in both sets. Keep the
-            // exceptions and cancellations which constrain a same-site rule.
-            let mut subset = String::new();
-            for line in chunk.lines() {
-                if url.contains("brave-firstparty")
-                    || line.starts_with("@@")
-                    || line.contains("badfilter")
-                    || rule_targets_first_party(line)
-                {
-                    subset.push_str(line);
+        let sources = split_sources(rules);
+        let mut strict_rules = HashMap::new();
+        for (i, (_, lines)) in sources.iter().enumerate() {
+            for (j, line) in lines.iter().enumerate() {
+                if strict_options(line).is_some() {
+                    strict_rules.insert((i as u32, j as u32), line.to_string());
                 }
-                subset.push('\n');
             }
-            source_urls.push(url);
-            filter_set.add_filter_list(chunk, ParseOptions::default());
-            first_party.add_filter_list(subset, ParseOptions::default());
-        };
-        let mut current_source: Option<String> = None;
-        let mut current_chunk = String::new();
-        let mut saw_marker = false;
-
-        for line in rules.lines() {
-            if let Some(rest) = line.strip_prefix(SOURCE_HEADER_PREFIX) {
-                let url = rest
-                    .strip_suffix(SOURCE_HEADER_SUFFIX)
-                    .unwrap_or(rest)
-                    .trim();
-                if saw_marker {
-                    add_source(
-                        current_source
-                            .take()
-                            .unwrap_or_else(|| "unknown".to_string()),
-                        std::mem::take(&mut current_chunk),
-                    );
-                } else {
-                    current_chunk.clear();
-                }
-                saw_marker = true;
-                current_source = Some(url.to_string());
-                continue;
-            }
-            add_line(&mut current_chunk, line);
         }
-
-        add_source(
-            current_source.unwrap_or_else(|| "custom".to_string()),
-            current_chunk,
-        );
+        let rulesets = PARTIES.map(|party| {
+            let mut all = FilterSet::new(true);
+            let mut first_party = FilterSet::new(true);
+            for (url, lines) in &sources {
+                // Preserve source and line positions in both sets. Keep the
+                // exceptions and cancellations which constrain a same-site rule.
+                let mut chunk = String::new();
+                let mut subset = String::new();
+                for line in lines {
+                    add_line(&mut chunk, line, party);
+                    if url.contains("brave-firstparty")
+                        || line.starts_with("@@")
+                        || line.contains("badfilter")
+                        || rule_targets_first_party(line)
+                    {
+                        add_line(&mut subset, line, party);
+                    } else {
+                        subset.push('\n');
+                    }
+                }
+                all.add_filter_list(chunk, ParseOptions::default());
+                first_party.add_filter_list(subset, ParseOptions::default());
+            }
+            Ruleset {
+                all: with_resources(all),
+                first_party: Some(with_resources(first_party)),
+            }
+        });
 
         AdblockEngine {
-            inner: with_resources(filter_set),
-            first_party: Some(with_resources(first_party)),
-            source_urls,
+            rulesets: rulesets.into(),
+            source_urls: sources.into_iter().map(|(url, _)| url).collect(),
+            strict_rules,
         }
     }
 
@@ -168,12 +181,9 @@ impl AdblockEngine {
         request_type: &str,
         method: &str,
     ) -> bool {
-        match Request::new(url, source_url, request_type, method) {
-            Ok(request) => {
-                self.select_party(&request, source_url);
-                self.inner.check_network_request(&request).should_block()
-            }
-            Err(_) => false,
+        match self.request(url, source_url, request_type, method) {
+            Some((request, ruleset)) => ruleset.all.check_network_request(&request).should_block(),
+            None => false,
         }
     }
 
@@ -188,15 +198,14 @@ impl AdblockEngine {
         request_type: &str,
         method: &str,
     ) -> String {
-        let request = match Request::new(url, source_url, request_type, method) {
-            Ok(req) => req,
-            Err(_) => {
+        let (request, ruleset) = match self.request(url, source_url, request_type, method) {
+            Some(found) => found,
+            None => {
                 return "{\"shouldBlock\":false,\"shouldBlockStandard\":false,\"shouldBlockAggressive\":false,\"matched\":false,\"isThirdParty\":false,\"important\":false,\"filter\":null,\"filterList\":null,\"filterLine\":null,\"exception\":null,\"exceptionList\":null,\"redirect\":null,\"rewrittenUrl\":null}".to_string();
             }
         };
 
-        self.select_party(&request, source_url);
-        let result = self.inner.check_network_request(&request);
+        let result = ruleset.all.check_network_request(&request);
         let should_block_aggressive = result.should_block();
         let (raw, list, _) = self.extract_debug_info(&result.filter);
         let eligible = request.is_third_party
@@ -205,7 +214,8 @@ impl AdblockEngine {
         // Never bypass a global exception. Only look for another eligible
         // winner if the all-lists decision blocks a same-site request.
         let overlap = if should_block_aggressive && !eligible {
-            self.first_party
+            ruleset
+                .first_party
                 .as_ref()
                 .map(|engine| engine.check_network_request(&request))
                 .filter(|hit| hit.should_block())
@@ -252,7 +262,7 @@ impl AdblockEngine {
         out.push_str(",\"important\":");
         out.push_str(if selected.important { "true" } else { "false" });
         out.push_str(",\"filter\":");
-        push_json_opt_str(&mut out, filter_raw.map(original_rule).as_deref());
+        push_json_opt_str(&mut out, filter_raw);
         out.push_str(",\"filterList\":");
         push_json_opt_str(&mut out, filter_list);
         out.push_str(",\"filterLine\":");
@@ -261,7 +271,7 @@ impl AdblockEngine {
             None => out.push_str("null"),
         }
         out.push_str(",\"exception\":");
-        push_json_opt_str(&mut out, exception_raw.map(original_rule).as_deref());
+        push_json_opt_str(&mut out, exception_raw);
         out.push_str(",\"exceptionList\":");
         push_json_opt_str(&mut out, exception_list);
         out.push_str(",\"redirect\":");
@@ -272,26 +282,26 @@ impl AdblockEngine {
         out
     }
 
-    // adblock-rust 0.13 understands tags and ordinary first/third-party
-    // options. A strict party option compares exact hosts, even for siblings.
-    // Revisit on upgrades. In 0.13 tags let a single ruleset account for
-    // normal exceptions to a strict match and vice versa.
-    #[allow(deprecated)]
-    fn select_party(&mut self, request: &Request, source_url: &str) {
-        let tag = parse_url(source_url).map(|source| {
-            if request.hostname == source.hostname() {
-                "sbl-strict1p"
-            } else {
-                "sbl-strict3p"
-            }
-        });
-        for engine in std::iter::once(&mut self.inner).chain(self.first_party.iter_mut()) {
-            match tag {
-                Some(name) if !engine.tag_exists(name) => engine.use_tags(&[name]),
-                None => engine.use_tags(&[]),
-                _ => {}
-            }
-        }
+    /// Pair a request with the ruleset for its exact-host relation.
+    fn request(
+        &self,
+        url: &str,
+        source_url: &str,
+        request_type: &str,
+        method: &str,
+    ) -> Option<(Request, &Ruleset)> {
+        // 0.14 rejects a request whose source has no host. Keep evaluating it
+        // as a third-party request, as earlier versions did.
+        let source = parse_url(source_url);
+        let source_url = if source.is_some() { source_url } else { "" };
+        let request = Request::new(url, source_url, request_type, method).ok()?;
+        let party = match source {
+            Some(source) if source.hostname() == request.hostname => Party::SameHost,
+            Some(_) => Party::OtherHost,
+            None => Party::NoSource,
+        };
+        let index = PARTIES.iter().position(|&p| p == party)?;
+        Some((request, &self.rulesets[index]))
     }
 
     fn extract_debug_info<'a>(
@@ -301,7 +311,12 @@ impl AdblockEngine {
         let Some(info) = info else {
             return (None, None, None);
         };
-        let raw = info.raw_line.as_deref();
+        let mut raw = info.raw_line.as_deref();
+        if let Some(loc) = &info.source_location {
+            if let Some(rule) = self.strict_rules.get(&(loc.source_index, loc.line_number)) {
+                raw = Some(rule);
+            }
+        }
         let (list, line) = match &info.source_location {
             Some(loc) => (
                 self.source_urls
@@ -336,21 +351,41 @@ fn rule_targets_first_party(raw_rule: &str) -> bool {
         options.split(',').any(|opt| {
             matches!(
                 opt.trim(),
-                "1p" | "first-party" | "~3p" | "~third-party" | "strict1p" | "tag=sbl-strict1p"
+                "1p" | "first-party" | "~3p" | "~third-party" | "strict1p"
             )
         })
     })
 }
 
-fn add_line(chunk: &mut String, line: &str) {
-    // Preserve blank lines even at the start of a source list.
-    if line.contains("tag=sbl-strict") {
-        chunk.push('\n');
-        return;
+// Split at the source markers. Line indexes count from the line after one.
+fn split_sources(rules: &str) -> Vec<(String, Vec<&str>)> {
+    let mut sources: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut unmarked = Vec::new();
+    for line in rules.lines() {
+        if let Some(rest) = line.strip_prefix(SOURCE_HEADER_PREFIX) {
+            let url = rest.strip_suffix(SOURCE_HEADER_SUFFIX).unwrap_or(rest);
+            sources.push((url.trim().to_string(), Vec::new()));
+        } else if let Some((_, lines)) = sources.last_mut() {
+            lines.push(line);
+        } else {
+            unmarked.push(line);
+        }
     }
-    let options = rule_options(line).filter(|options| {
-        options.contains("strict")
-            && !line.starts_with('!')
+    if sources.is_empty() {
+        sources.push(("custom".to_string(), unmarked));
+    }
+    sources
+}
+
+// The options of a rule with a strict party option, if each value is one the
+// engine evaluates. Any other rule goes to the engine as written, and the
+// engine drops it for the option it does not know.
+fn strict_options(line: &str) -> Option<&str> {
+    rule_options(line).filter(|options| {
+        !line.starts_with('!')
+            && options
+                .split(',')
+                .any(|o| matches!(o, "strict1p" | "strict3p"))
             && options.split(',').all(|o| {
                 !o.contains('=')
                     || o.starts_with("domain=")
@@ -358,31 +393,36 @@ fn add_line(chunk: &mut String, line: &str) {
                     || o.starts_with("to=")
                     || o.starts_with("from=")
             })
-    });
-    if let Some(opts) = options {
-        chunk.push_str(&line[..line.len() - opts.len()]);
-        for (i, option) in opts.split(',').enumerate() {
-            if i > 0 {
-                chunk.push(',');
-            }
-            chunk.push_str(match option {
-                "strict1p" => "tag=sbl-strict1p",
-                "strict3p" => "tag=sbl-strict3p",
-                other => other,
-            });
-        }
-    } else {
-        chunk.push_str(line);
-    }
-    chunk.push('\n');
+    })
 }
 
-fn original_rule(rule: &str) -> std::borrow::Cow<'_, str> {
-    if rule.contains("tag=sbl-strict") {
-        rule.replace("tag=sbl-strict", "strict").into()
-    } else {
-        rule.into()
+fn add_line(chunk: &mut String, line: &str, party: Party) {
+    // Preserve blank lines even at the start of a source list.
+    let Some(options) = strict_options(line) else {
+        chunk.push_str(line);
+        chunk.push('\n');
+        return;
+    };
+    let applies = options.split(',').all(|option| match option {
+        "strict1p" => party == Party::SameHost,
+        "strict3p" => party == Party::OtherHost,
+        _ => true,
+    });
+    if applies {
+        // The engine fuses rules with equal options into one pattern without
+        // a line number. One pattern it cannot compile disables the others.
+        // A domain option keeps a rewritten rule on its own.
+        let has_domain = options
+            .split(',')
+            .any(|o| ["domain=", "from=", "to="].iter().any(|p| o.starts_with(p)));
+        let rest = options
+            .split(',')
+            .filter(|o| !matches!(*o, "strict1p" | "strict3p"))
+            .chain((!has_domain).then_some("domain=~sbl-strict.invalid"));
+        chunk.push_str(&line[..line.len() - options.len()]);
+        chunk.push_str(&rest.collect::<Vec<_>>().join(","));
     }
+    chunk.push('\n');
 }
 
 fn push_json_opt_str(out: &mut String, value: Option<&str>) {
@@ -511,6 +551,54 @@ mod tests {
         assert!(engine.check(cdn, src, "image"));
         assert!(!engine.check(cdn, cdn, "image"));
         assert!(engine.check(cdn, cdn, "script"));
+    }
+
+    #[test]
+    fn a_request_without_a_source_host_is_third_party_and_never_strict() {
+        let mut engine = AdblockEngine::new_with_debug(
+            "||ad.example/a$script,3p\n||ad.example/b$script,strict3p\n||ad.example/c$script,strict1p\n||ad.example/d$strict3p",
+        );
+        for src in ["", "about:blank", "null"] {
+            assert!(engine.check("https://ad.example/a", src, "script"));
+            for path in ["b", "c", "d"] {
+                let url = format!("https://ad.example/{path}");
+                assert!(!engine.check(&url, src, "script"), "{url} {src}");
+            }
+        }
+        let src = "https://shop.example/";
+        assert!(engine.check("https://ad.example/b", src, "script"));
+        let sole = engine.check_detailed("https://ad.example/d", src, "script", "GET");
+        assert!(sole.contains("||ad.example/d$strict3p"), "{sole}");
+    }
+
+    #[test]
+    fn strict_rules_stay_separate_from_ordinary_patterns() {
+        // The engine does not support the lookahead in the strict rule.
+        let mut engine = AdblockEngine::new_with_debug(
+            "/^https:.*[/]a[.]js$/$script,1p\n/^https:.*[/]b[.]js$/$script,1p\n/^https:(?=x).*$/$script,1p,strict3p\n/^https:.*[/]c[.]js$/$script,1p,strict3p",
+        );
+        let src = "https://www.shop.example/";
+        for path in ["a", "b", "c"] {
+            let url = format!("https://cdn.shop.example/{path}.js");
+            assert!(engine.check(&url, src, "script"), "{url}");
+        }
+        let strict = engine.check_detailed("https://cdn.shop.example/c.js", src, "script", "GET");
+        assert!(strict.contains(r#""filterLine":4"#), "{strict}");
+        assert!(strict.contains("$script,1p,strict3p\""), "{strict}");
+        assert!(!engine.check("https://www.shop.example/c.js", src, "script"));
+    }
+
+    #[test]
+    fn equal_options_do_not_mix_strict_relations() {
+        let mut engine = AdblockEngine::new_with_debug(
+            "/[/]a[0-9][.]js$/$script,1p,strict1p\n/[/]b[0-9][.]js$/$script,1p,strict3p",
+        );
+        let src = "https://www.shop.example/";
+        let cdn = "https://cdn.shop.example";
+        assert!(engine.check("https://www.shop.example/a1.js", src, "script"));
+        assert!(!engine.check("https://www.shop.example/b1.js", src, "script"));
+        assert!(!engine.check(&format!("{cdn}/a1.js"), src, "script"));
+        assert!(engine.check(&format!("{cdn}/b1.js"), src, "script"));
     }
 
     #[test]

@@ -252,7 +252,11 @@ simulation only. The historical first-party comparison below predates v3.
 The December 21 filter snapshot applies from `sbl-v3.35.0`. From
 `sbl-v3.36.0`, the wrapper uses adblock-rust 0.13.11 and the site
 classifier uses tldts 7.6.10. [The controlled comparison](toolchain-review-2026-12-26.md)
-covers the same inputs before and after that upgrade. Compare results
+covers the same inputs before and after that upgrade. From `sbl-v3.40.0`,
+the wrapper uses adblock-rust 0.14.0. A filter rule that names popups
+together with a page, frame or script type now applies to that type. Earlier
+engines dropped the whole rule. [The engine review](toolchain-review-2026-12-29.md)
+records the comparison. Compare results
 within one version. List and suffix changes can change party and block counts
 even if a site is unchanged.
 
@@ -986,7 +990,7 @@ The historical scanner used Brave's open-source
 with a snapshot of the `default_enabled` lists from Brave's filter catalog.
 Use the report's own engine, Playwright and list versions when interpreting
 a match. The Node compatibility code in this checkout uses the base
-`shields-request-context-v2-adblock-rust-0.13.11-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.14.0-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer adds the phase-kernel, boundary-state, consent,
 resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, ServiceRole-taxonomy, GPC worker-application,

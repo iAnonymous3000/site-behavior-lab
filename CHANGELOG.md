@@ -7,6 +7,10 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Scanner `sbl-v3.40.0` evaluates filter lists with adblock-rust 0.14.0.
+  Rules that name popups together with another request type now apply to
+  that type. [The review](docs/toolchain-review-2026-12-29.md) compares
+  both engines on the same inputs.
 - New online plans use `sbl-online/10`. An additional Do Not Track
   wording can select a different follow-up within the existing budget.
   A disclaimer about a fictional service can withhold all passages

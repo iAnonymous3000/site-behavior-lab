@@ -109,8 +109,10 @@ const V36_DECEMBER_17_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-1
 const V36_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
 const V39_PAGEGRAPH_ROW = "pagegraph-v4-observation-active";
 const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts7610-active";
-const CURRENT_NODE_LIST_ROW = "node-v40-active-lists-2026-12-21";
-const CURRENT_NODE_BARE_ROW = "node-v40-active-no-adblock";
+const V40_LIST_ROW = "node-v40-active-lists-2026-12-21";
+const V40_BARE_ROW = "node-v40-active-no-adblock";
+const CURRENT_NODE_LIST_ROW = "node-v41-active-lists-2026-12-21";
+const CURRENT_NODE_BARE_ROW = "node-v41-active-no-adblock";
 const V4_PREFIX =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:";
 const NODE_SUFFIX = "+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1";
@@ -299,6 +301,8 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       V39_LIST_ROW,
       V39_BARE_ROW,
       V39_DECEMBER_21_LIST_ROW,
+      V40_LIST_ROW,
+      V40_BARE_ROW,
       CURRENT_NODE_LIST_ROW,
       CURRENT_NODE_BARE_ROW
   ];
@@ -4519,7 +4523,7 @@ test("v36 accepts the complete measurement stack and rejects mixed v35 identitie
   const newBare = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === V36_BARE_ROW);
   assert.ok(oldLists && oldBare && newLists && newBare);
   assert.ok(newBare.methodologyVersion.includes("-playwright-1.65.1+"));
-  assert.equal(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.13.11");
+  assert.equal(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.14.0");
   assert.equal(PUBLIC_SUFFIX_ENGINE_VERSION, "tldts@7.6.10");
   assert.equal(newLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY);
   assert.equal(newBare.adblockIdentity, null);
@@ -4643,7 +4647,7 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
 });
 
 test("policy whitespace handling changes only the detector identity and withholds comparisons across versions", () => {
-  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 120);
+  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 122);
   assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 113))), "03316a74ca0b01ab9a5592498cc82898f829ca137e93b39665598d78af2ca95f");
   for (const [oldId, newId] of [[V37_LIST_ROW, V38_LIST_ROW], [V37_BARE_ROW, V38_BARE_ROW]]) {
     const before = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId);
@@ -4742,7 +4746,7 @@ test("the December 26 toolchain preserves the exact archives and rejects crossed
     "c7964d939568bdcc5b6c23ee4ea1723a62828671c138cf81dcb0337a2a508fc8");
   assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 25))),
     "147b140b6aa304507b0256d9f8ddda5c5d983dfd35361b1f3dad31da81ccc7fc");
-  for (const [oldId, nextId] of [[V39_BARE_ROW, CURRENT_NODE_BARE_ROW], [V39_DECEMBER_21_LIST_ROW, CURRENT_NODE_LIST_ROW]]) {
+  for (const [oldId, nextId] of [[V39_BARE_ROW, V40_BARE_ROW], [V39_DECEMBER_21_LIST_ROW, V40_LIST_ROW]]) {
     const old = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId)!;
     const next = NODE_R2_PRODUCER_TUPLES.find(t => t.id === nextId)!;
     assert.deepEqual(next, { ...old, id: nextId,
@@ -4754,6 +4758,24 @@ test("the December 26 toolchain preserves the exact archives and rejects crossed
       const run = runForTuple(a);
       assert.doesNotThrow(() => assertR2ProducerContract(run));
       run.toolchain.normalizationVersion = b.normalizationVersion;
+      assert.throws(() => assertR2ProducerContract(run), R2ProducerContractError);
+    }
+  }
+});
+
+test("the adblock-rust 0.14.0 rows move the engine alone and reject crossed pins", () => {
+  for (const [oldId, nextId] of [[V40_BARE_ROW, CURRENT_NODE_BARE_ROW], [V40_LIST_ROW, CURRENT_NODE_LIST_ROW]]) {
+    const old = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId)!;
+    const next = NODE_R2_PRODUCER_TUPLES.find(t => t.id === nextId)!;
+    assert.deepEqual(next, { ...old, id: nextId,
+      methodologyVersion: old.methodologyVersion.replace("adblock-rust-0.13.11-", "adblock-rust-0.14.0-"),
+      adblockIdentity: old.adblockIdentity && { ...old.adblockIdentity, engineVersion: "adblock-rust-0.14.0" }
+    });
+    for (const [a, b] of [[old, next], [next, old]]) {
+      const run = runForTuple(a);
+      assert.doesNotThrow(() => assertR2ProducerContract(run));
+      if (!run.toolchain.adblock || !b.adblockIdentity) continue;
+      run.toolchain.adblock = { ...b.adblockIdentity };
       assert.throws(() => assertR2ProducerContract(run), R2ProducerContractError);
     }
   }
