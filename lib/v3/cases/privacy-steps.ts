@@ -13,33 +13,40 @@ const protection = { title: "Firefox · Tracking protection and exceptions", url
 const choices = { title: "AdChoices · How browser opt-outs work", url: "https://youradchoices.com/choices-faq" };
 const deletion = { title: "Chrome · What clearing removes", url: "https://support.google.com/chrome/answer/2392709?co=GENIE.Platform%3DDesktop&hl=en" };
 
+const oneVisit = "Check history sync first. Synced deletion can affect other devices. Stop if you need to keep the visit there. " +
+  "In History, find the visit by date and time. Stop if only a group can be deleted or the selection is unclear. " +
+  "Remove only the matching entry. Leave cookies, site data and other visits alone.";
+
+const verifyVisit = "Search History again. Check that the entry for that date and time is gone and the other visits remain. " +
+  "Check recently closed tabs separately.";
+
 const steps = {
   shared_history: {
     title: "Remove one visit from history",
     risk: "Deleting cookies leaves page titles in history. Clearing even one hour of browsing data can remove other people’s visits and preferences.",
-    checklist: ["Check sync. In History, select only your page.", "Delete that entry. Leave cookies and other visits alone.", "Search History again. Check recently closed tabs separately."],
+    checklist: ["Check history sync. Continue only if removal on synced devices is OK.", "Stop at a group. Delete only your visit. Leave cookies and other visits alone.", "Search History again by date and time. Check recently closed tabs separately."],
     finish: {
-      question: "Is the title gone from History with other visits still there?",
+      question: "Is the entry for that date and time gone from History, with the other visits still there?",
       yes: "Stop clearing data. Check recent tabs and your own account separately.",
-      no: "Check the browser profile and synced devices. Remove only your matching entry. A wider wipe cannot restore lost visits.",
+      no: "Stop before deleting more. Check the browser profile and synced devices. A wider wipe cannot restore lost visits.",
       example: "A title still appears in recent tabs after I removed it from History."
     },
-    first: "Check which devices sync history. In History, search for the page and select only your entry. Delete it there. Avoid the option to clear a whole time range.",
-    check: "Search History again. Check recently closed tabs and your account’s recent items. A synced deletion can affect your other devices.",
+    first: oneVisit,
+    check: verifyVisit + " Synced devices and your account’s recent items may need separate checks.",
     limit: "A private window helps with future visits if you close all private windows. It cannot undo an earlier visit or stop ads already selected.",
     sources: [{ title: "Chrome · Delete a history entry", url: "https://support.google.com/chrome/answer/95589?hl=en&co=GENIE.Platform%3DDesktop" }, privateMode, cookies]
   },
   repeat_ads: {
     title: "Limit ads for a product you viewed",
-    risk: "Skip clearing browsing data. It can wipe other people’s settings and opt-outs while the ad keeps appearing. Keep the ad and its explanation private. No screenshot is needed.",
-    checklist: ["Hide the ad from its menu. Keep screenshots private.", "For a visible title, remove only your history entry.", "Check your store account’s recent items and ad choices."],
+    risk: "Skip clearing browsing data. You could erase other people’s settings and opt-outs while the ad keeps appearing.",
+    checklist: ["Hide the ad from its menu if available. Keep screenshots private.", "Close the shopping tab. Leave history and cookies alone.", "Check your store account’s recent items and ad choices."],
     finish: {
       question: "Could you hide the ad and keep your existing ad choices?",
       yes: "Leave site data alone. Another copy of the ad could still appear.",
       no: "Review the ad platform’s controls and your own store preferences. If you cleared data, renew lost opt-outs and check them again.",
       example: "An ad repeats after I hide it. My ad preference still shows as off."
     },
-    first: "Use the ad menu to hide or block the ad or advertiser if available. Close shopping tabs and check recent items in your own store account. To hide a page title, remove only your visit from history.",
+    first: "Use the ad menu to hide or block the ad or advertiser if available. Keep the ad and its explanation private. No screenshot is needed. Check recent items in your own store account. Removing a history entry cannot undo an ad selection.",
     check: "Review ad preferences in the account and browser that showed the ad. If you already deleted cookies, recheck any cookie-based opt-out and set it again if missing.",
     limit: "An ad explanation can give clues but cannot prove a store shared a particular item. Shared accounts or inferred interests can also matter. Hiding one ad cannot stop every copy.",
     sources: [{ title: "Google · Block an ad", url: "https://support.google.com/My-Ad-Center-Help/answer/12155764?hl=en" }, { title: "Meta · Ad explanations", url: "https://about.fb.com/news/2023/02/increasing-our-ads-transparency/" }, choices, deletion]
@@ -91,18 +98,18 @@ const steps = {
   },
   game_progress: {
     title: "Protect a child’s saved game",
-    risk: "Signing out does not prevent all collection. Clearing site data or closing a private session can lose progress saved only in that browser.",
-    checklist: ["Keep the profile with your save. Avoid clearing or private play.", "Use a separate persistent profile for new games, if available.", "Save a test level and reopen it in that profile with protection on."],
+    risk: "Do not clear site data yet. Progress may exist only in this browser. If you are playing in a private window, keep it open while you check for an export or backup. Closing it can erase the save.",
+    checklist: ["Keep the original profile. For future saves, avoid private play.", "Check the game for a save export or an existing account backup.", "If you cannot verify recovery without risking the original, stop."],
     finish: {
-      question: "Does the saved level return when you reopen the game?",
-      yes: "Keep using that profile. Check for a backup before clearing anything.",
-      no: "Return to the original profile and check the game’s own save or backup options before starting over. A deleted local save may be unrecoverable.",
-      example: "A test level disappears after reopening in the same profile."
+      question: "Can you recover the current save without relying on data in this browser?",
+      yes: "Only consider clearing this one site after you have verified recovery and can accept losing its settings and sign-in. Keep the backup.",
+      no: "Keep the original profile. Do not clear site data. Check the game’s help for recovery options. A deleted local save may be unrecoverable.",
+      example: "My game reopens, but I cannot find a way to back up the save."
     },
-    first: "If progress matters, keep the profile with the existing save. For a new game use a separate, persistent profile if available. Keep tracking protection on and deny unnecessary permissions.",
-    check: "Before relying on a save, try an unimportant level, close the game and reopen it in the same profile. Check the game’s save or export options before a reset.",
-    limit: "A profile separates browser data but anyone with device access may be able to open it. Deleting a local save cannot recall data already sent.",
-    sources: [profiles, privateMode, permissions]
+    first: "Do not clear site data yet. Keep the profile with the existing save. Check the game’s export or backup options. For a new game use a separate, persistent profile if available. Keep tracking protection on and deny unnecessary permissions.",
+    check: "Check that the backup covers the current save. If supported, restore it in a separate profile only if you can do so without syncing or overwriting the original.",
+    limit: "Reopening the game cannot prove a save will survive clearing data. A profile may be accessible to others on the device. Deleting a local save cannot recall data already sent.",
+    sources: [profiles, privateMode, permissions, deletion]
   },
   private_reading: {
     title: "Read a sensitive page more privately",
@@ -123,14 +130,14 @@ const steps = {
   search_text: {
     title: "Check where your typing goes",
     risk: "Text can leave a browser before you press Enter. A website’s search box and the browser’s address bar can send text to different places.",
-    checklist: ["Check the address bar’s search provider.", "Turn off online suggestions and use local spell check.", "For a website’s own search box, check its settings or help page."],
+    checklist: ["Identify which box you use before changing settings.", "For the address bar, check the browser’s search provider.", "For a website’s own search box, check its settings or help page."],
     finish: {
       question: "Do you know which service provides suggestions for this box?",
       yes: "Keep private terms out of online suggestions. Results and later visits are separate.",
       no: "Check whether this is the browser address bar or a website’s search field. If you are unsure where text goes, leave private details out.",
       example: "Suggestions appear in a website search box before I submit."
     },
-    first: "Check the address bar’s default search engine. In desktop Chrome, turn off Improve search suggestions to stop sending typed text for those suggestions. Use basic spell check for local spelling suggestions.",
+    first: "For a site’s search box, check its own suggestion settings. For the address bar, check the default search engine. In desktop Chrome, turning off Improve search suggestions limits those suggestions. Basic spell check uses local spelling suggestions.",
     check: "Address bar settings do not control a site’s own suggestions. Keep private text out of the box. Only test a site you own or have permission to test, using invented text.",
     limit: "A search, a sponsored click and a later page load are separate events. Contact with another service on a result page does not establish that it received the query.",
     sources: [{ title: "Chrome · Address bar suggestions", url: "https://support.google.com/chrome/answer/13730681?hl=en&co=GENIE.Platform%3DDesktop" },
@@ -214,8 +221,7 @@ const taskAdvice: Partial<Record<PrivacyGoal, string>> = {
   keep_opt_out: "In the same browser profile, open the site’s privacy settings and check your specific ad opt-out. " +
     "If it is active, stop. Renew only that choice if it is missing, save, then reopen the settings to verify. " +
     "Leave unrelated settings alone. A saved choice does not prove the site honors it.",
-  shared_history: "Check history sync first. Deletion can affect other devices. In History, find the exact visit and " +
-    "remove only that entry. Leave cookies and other visits alone. Search History again to verify, then check recently closed tabs separately."
+  shared_history: oneVisit + " " + verifyVisit
 };
 
 export function privacyGuide(goal: PrivacyGoal) {
@@ -230,7 +236,8 @@ export function privacyGuide(goal: PrivacyGoal) {
     // The general page also covers other devices. This task is limited to
     // the choice in the current profile unless the reader asks for more.
     ...(goal === "keep_opt_out" && {
-      check: "If clearing cookies erased this choice, set any missing opt-out again, save and reopen the settings in this profile. Leave an active choice alone."
+      check: "If clearing cookies erased this choice, set any missing opt-out again, save and reopen the settings in this profile. Leave an active choice alone.",
+      limit: "A saved setting does not prove the site honors it. Check only this choice in this profile. Leave other controls alone. Opting out cannot recall information already shared."
     })
   };
 }
@@ -293,6 +300,7 @@ export function matchingGoals(terms: string, siteScoped: boolean) {
     found.add("keep_opt_out");
     found.add("cookie_choice");
   }
+  if (!found.size && siteScoped && /\b(?:keystrokes?|form submission|pre submission|search text|press(?:ing)? enter)\b/.test(phrase)) found.add("search_text");
   if (!found.size && siteScoped && /\barticles?\b/.test(phrase)) found.add("private_reading");
   // Prioritize risks that would be hard to undo when two tasks overlap.
   const first: PrivacyGoal[] = ["share_logs", "keep_opt_out", "game_progress", "cookie_choice", "shared_history", "site_reset"];

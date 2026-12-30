@@ -41,13 +41,13 @@ function savedState(choices: NonNullable<Study["choices"]>) {
 export function choiceAnswer(s: Study) {
   if (!s.choices) return {};
   return { answer: [s.publisher + " · " + s.locator + ".", s.scope, s.finding, savedState(s.choices),
-    "These detections cannot establish cause, effectiveness, data recipients or retention.", s.source].join(" ") };
+    "These counts alone cannot show that a choice caused a change. They cannot establish effectiveness, data recipients or retention.", s.source].join(" ") };
 }
 
 export function studyText(s: Study) {
   return [s.kind === "statement" ? "Operator statement only" : s.publisher + " · " + s.coverage,
     s.scope, s.finding, s.limit, s.measured ? "Measured " + s.measured : "Measurement date unknown",
-    s.published && "Published " + s.published, s.publisher + " · " + s.locator, s.source,
+    s.published && "Published " + s.published, s.sourceTitle, s.publisher + " · " + s.locator, s.sourceScope, s.source,
     s.rows?.join(", "), "Reviewed " + reviewedOn(s),
     s.practicalStep && "Practical suggestion · " + s.practicalStep,
     s.sourceUpdate && [s.sourceUpdate.publisher, s.sourceUpdate.date, s.sourceUpdate.note, s.sourceUpdate.url].join(" · ")
