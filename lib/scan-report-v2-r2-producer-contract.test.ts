@@ -109,7 +109,8 @@ const V36_DECEMBER_17_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-1
 const V36_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
 const V39_PAGEGRAPH_ROW = "pagegraph-v4-observation-active";
 const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts7610-active";
-const CURRENT_NODE_LIST_ROW = "node-v40-active-lists-2026-12-21";
+const V40_DECEMBER_21_LIST_ROW = "node-v40-active-lists-2026-12-21";
+const CURRENT_NODE_LIST_ROW = "node-v40-active-lists-2026-12-28";
 const CURRENT_NODE_BARE_ROW = "node-v40-active-no-adblock";
 const V4_PREFIX =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:";
@@ -299,8 +300,9 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       V39_LIST_ROW,
       V39_BARE_ROW,
       V39_DECEMBER_21_LIST_ROW,
-      CURRENT_NODE_LIST_ROW,
-      CURRENT_NODE_BARE_ROW
+      V40_DECEMBER_21_LIST_ROW,
+      CURRENT_NODE_BARE_ROW,
+      CURRENT_NODE_LIST_ROW
   ];
   assert.deepEqual(NODE_R2_PRODUCER_TUPLES.map((tuple) => tuple.id), expectedTupleIds);
   assert.equal(Object.isFrozen(NODE_R2_PRODUCER_TUPLES), true);
@@ -3822,7 +3824,7 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
     V37_LIST_ROW, V37_BARE_ROW, V38_LIST_ROW, V38_BARE_ROW
   ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
-    nowLive.id, nowLiveBare.id
+    V40_DECEMBER_21_LIST_ROW, nowLiveBare.id, nowLive.id
   ]);
   // Each v30 row equals its v31 row in every field but the id, the
   // methodology and, for the list rows, the engine of the ad-block identity.
@@ -4643,7 +4645,7 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
 });
 
 test("policy whitespace handling changes only the detector identity and withholds comparisons across versions", () => {
-  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 120);
+  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 121);
   assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 113))), "03316a74ca0b01ab9a5592498cc82898f829ca137e93b39665598d78af2ca95f");
   for (const [oldId, newId] of [[V37_LIST_ROW, V38_LIST_ROW], [V37_BARE_ROW, V38_BARE_ROW]]) {
     const before = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId);
@@ -4742,7 +4744,7 @@ test("the December 26 toolchain preserves the exact archives and rejects crossed
     "c7964d939568bdcc5b6c23ee4ea1723a62828671c138cf81dcb0337a2a508fc8");
   assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 25))),
     "147b140b6aa304507b0256d9f8ddda5c5d983dfd35361b1f3dad31da81ccc7fc");
-  for (const [oldId, nextId] of [[V39_BARE_ROW, CURRENT_NODE_BARE_ROW], [V39_DECEMBER_21_LIST_ROW, CURRENT_NODE_LIST_ROW]]) {
+  for (const [oldId, nextId] of [[V39_BARE_ROW, CURRENT_NODE_BARE_ROW], [V39_DECEMBER_21_LIST_ROW, V40_DECEMBER_21_LIST_ROW]]) {
     const old = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId)!;
     const next = NODE_R2_PRODUCER_TUPLES.find(t => t.id === nextId)!;
     assert.deepEqual(next, { ...old, id: nextId,
@@ -4757,4 +4759,23 @@ test("the December 26 toolchain preserves the exact archives and rejects crossed
       assert.throws(() => assertR2ProducerContract(run), R2ProducerContractError);
     }
   }
+});
+
+// Full table at 9e5d58f6, the v40 row without lists included.
+test("December 28 changes only the list identity and keeps all 120 prior producers intact", () => {
+  assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 120))),
+    "cb7293b08c99b05ca9173932370129b0cbfde2942b5fd9a8f6b1da801c922a2b");
+  const prior = NODE_R2_PRODUCER_TUPLES.find(t => t.id === V40_DECEMBER_21_LIST_ROW)!;
+  const next = NODE_R2_PRODUCER_TUPLES.find(t => t.id === CURRENT_NODE_LIST_ROW)!;
+  assert.equal(next.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.deepEqual(next, { ...prior, id: CURRENT_NODE_LIST_ROW, adblockIdentity: {
+    ...prior.adblockIdentity, fetchedAt: "2026-12-28T16:52:36.167Z",
+    manifestDigest: "3507175fa662de927ca5ab6eef1b2b17b1f09581ba4752340e26f66b63d93927"
+  } });
+  for (const row of [prior, next]) assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(row)));
+  // The v39 engine never ran the December 28 rules.
+  const v39 = NODE_R2_PRODUCER_TUPLES.find(t => t.id === V39_DECEMBER_21_LIST_ROW)!;
+  const invented = runForTuple(v39);
+  invented.toolchain.adblock = { ...next.adblockIdentity!, engineVersion: v39.adblockIdentity!.engineVersion };
+  assert.throws(() => assertR2ProducerContract(invented), R2ProducerContractError);
 });

@@ -21,6 +21,9 @@ API, and a release tag never declares one.
   while keeping the evidence and interpretation with the investigator.
 - [Controlled comparisons](research/v3-fieldwork/README.md#synthetic-interpretation-rehearsal)
   record both model errors and the limitations of automatic interpretation.
+- Scanner `sbl-v3.40.0` uses the December 28 Brave filter lists. A
+  comparison with a visit under earlier lists withholds list-based results.
+  Earlier reports keep their recorded list identity.
 - [Scanner `sbl-v3.39.0`](docs/limitations.md#reading-a-v339-visit) masks
   additional date, phone and identifier shapes and identity-labelled paths.
   Earlier evidence stays bound to its stored bytes.

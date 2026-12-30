@@ -1,2 +1,2 @@
-// Reduce identifying path components before report storage. Keep visit behavior unchanged.
-export const SCANNER_V3_VERSION = "sbl-v3.39.0";
+// December 28 filter snapshot. Keep older list measurements separate.
+export const SCANNER_V3_VERSION = "sbl-v3.40.0";
