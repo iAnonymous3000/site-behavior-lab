@@ -14,16 +14,19 @@ import { aggregate, comparisonFor, coverage, evidence, metrics, summarize, type 
 const base = "https://sitebehavior.org";
 const plan = base + "/investigate/live/";
 export const connector = "https://scan.sitebehavior.org/mcp";
-export const appDescription = "Look up past website privacy tests and their sources. Get guidance on clearing cookies, checking ad opt-outs and managing browsing history. Read-only. No live scans or settings changes. Public domains or general topics only.";
+export const appDescription = "Look up past website privacy tests and their sources. Read guides to cookies, ad opt-outs and browsing history. Read-only. No live scans or settings changes. Public domains or general topics only.";
 export const instructions = "Use public domains, public record IDs and general topic words only. Never send personal details, private URLs, text someone typed into a website, credentials, screenshots, logs or private cases. " +
   "Read-only. This service cannot read or change anyone’s browser history, cookies or settings. For access questions state that limit directly unless the user requests only yes or no. In that case give only the correct one-word answer. Describe lookups as reading, never a completed change. " +
   "Keep the answer and its qualifications together. For evidence questions omit optional advice. For banner studies, report detections by condition without calculated differences or percentages. These counts cannot establish cause or effectiveness. " +
-  "Use privacy_steps for instructions, even without a site name. Use browser_controls for results of controlled browser tests. " +
-  "Use lookup for a public domain, check_action for an activity and search for a topic. When asked for the evidence behind a specific request, use fetch to read the matching record from lookup or search. A result title alone is not evidence. " +
+  "For routine browser guidance, use a matching guide from the website-privacy skill if loaded and give its review date. " +
+  "For a current source, outdated or missing guidance or different menus, use fetch with guide-ad-choices for ad opt-outs, guide-history-entry for one visit or guide-game_progress for saves. Use privacy_steps for other guides even without a site name. Say when a source could not be checked. " +
+  "Use browser_controls for results of controlled browser tests. " +
+  "Use lookup for a public domain. For typing on one site, read form studies separately from the baseline typing check. A skipped check leaves transmission unknown for that visit. Use check_action for other activities and search for a topic. When asked for the evidence behind a specific request, use fetch to read the matching record from lookup or search. A result title alone is not evidence. " +
   "Give the least disruptive working step first. Use finish to tell the reader how to verify locally, when to stop and what to restore. Warn before deletion about lost choices and saves. Pair any site exception with removing it and checking protection, even on failure. " +
   "Never ask for screenshots, logs, private addresses, cookie names, values or metadata. If more help is needed, offer a generic symptom in words like finish.example. " +
   "For a site opt-out, check that specific choice first. If it is on, stop. Renew only a missing choice, then reopen in the same browser profile and recheck. Do not add unrelated changes to cookies, other ad settings or browser signals. " +
-  "For one visit, check history sync first. Stop if syncing would remove a wanted copy or only a group can be deleted. Remove only the chosen visit, then search history again and check recently closed tabs. " +
+  "For one visit, check history sync first. Before giving removal steps, tell the reader to stop if only a group can be deleted, the selection is unclear or sync would remove a wanted copy. " +
+  "Remove only the chosen visit, then search history again and check recently closed tabs. " +
   "Use compare for pairs and cookie choices, coverage for scope and aggregate for baseline totals. For general typing questions, search for form submission and fetch a completed study. Skipped checks cannot support a yes. Use propose only for a draft plan. It submits nothing and starts no visit. " +
   "Check sourceUpdates before relying on older reports. Guidance is general advice, never a measured result. Never count search hits. " +
   "When asked only for evidence, stay with the records and their limits. Do not turn a missing test into instructions to probe a site. Suggest live tests only for sites the user owns or has explicit permission to test. " +
@@ -258,7 +261,9 @@ function search(raw: string) {
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 function tool(name: string, title: string, description: string, properties: Record<string, unknown>, optional: Record<string, unknown> = {}) {
-  const [invoking, invoked] = name === "privacy_steps" ? ["Reading a privacy guide…", "Privacy guide lookup complete"] :
+  const [invoking, invoked] = name === "privacy_steps" ? ["Reading a published guide…", "Guide lookup complete · Instructions only"] :
+    name === "fetch" ? ["Reading a published record or guide…", "Published item lookup complete · Read-only"] :
+    name === "lookup" || name === "check_action" ? ["Reading past study records…", "Record lookup complete · No new test"] :
     name === "propose" ? ["Preparing a plan preview…", "Plan preview ready"] :
     ["Reading published material…", "Published material lookup complete"];
   const _meta = {
@@ -277,10 +282,10 @@ export const tools = [
   tool("search", "Find privacy evidence and practical steps", "Use this when looking for tracking studies, cookie experiments or privacy advice by topic. Returns up to ten evidence matches plus separate guidance. " + searchScope, {
     query: field("Public topic words such as cookie refusal or game progress, optionally with one public domain. No personal questions, typed text, logs or paths.", 300)
   }),
-  tool("fetch", "Read a published study or guide", "Read an item by ID. For evidence cite metadata.source and the rows or study locator. A guide contains advice only. Baselines cover the lead visit. No URL retrieval.", {
-    id: field("An item or guidance ID from search, lookup or coverage.", 64)
+  tool("fetch", "Read a published study or guide", "Read a public ID. For current guides use guide-ad-choices, guide-history-entry or guide-game_progress. Cite metadata.source and metadata.reviewed for advice. For evidence cite the source and rows or study locator. Baselines cover the lead visit. No URL retrieval or browser access.", {
+    id: field("A public ID from search, lookup or coverage, or a guide ID in this tool’s description.", 64)
   }),
-  tool("lookup", "Find past privacy tests for a website", "Use this for recorded connections, privacy choices or precautions for a public domain. Returns dated visits, activity studies, corrections and matching records when available. Use fetch on a matching ID for the underlying evidence. Directory entries alone show no behavior.", {
+  tool("lookup", "Read published website records", "Use for recorded connections, privacy choices, typing or precautions for one public domain. Read form studies separately from the baseline typing check. A skipped check leaves that visit unknown. Returns dated visits, activity studies, corrections and matching records when available. Use fetch on a matching ID for evidence. Directory entries alone show no behavior.", {
     domain: domainField
   }, decision),
   tool("compare", "Compare cookie choices and browser protections", "Use for rejecting or accepting cookies, Global Privacy Control, simulated blocking or differences over time on one site. For banner studies report the publisher, date, scan, scope, counts by condition and whether saving was verified. Omit calculated differences and percentages for those studies. Differences do not show cause or effectiveness. For the signal cite variant.gpc.evidence. Respect withheld comparisons.", {
@@ -291,14 +296,14 @@ export const tools = [
   tool("aggregate", "Count published baseline findings", "Count all published baselines for one metric, with denominator, site results and evidence. Use typing for baseline totals only. For published examples of text sent before submission, search for form studies and fetch a matching record. Use network for complete totals, gpc or blocking for supported same-site analytics pairs.", {
     metric: { type: "string", enum: metrics, description: "outside_hosts counts third-party hosts with recorded 2xx responses. history checks earlier pairs." }
   }),
-  tool("check_action", "Find evidence for a website activity", "Use for evidence about typing before submission, searches, signed-out play, articles, shopping, lessons or refusing cookies. Use form for typing. A skipped step leaves the outcome unknown for that visit. Page traffic cannot answer a typing question. Omit optional guidance for evidence questions. Never performs the action or authorizes tests.", {
+  tool("check_action", "Read published activity records", "Read past studies of searches, signed-out play, articles, shopping, lessons or refusing cookies. For typing prefer lookup, or use form to filter activity records. A skipped step leaves the outcome unknown for that visit. Page traffic cannot answer a typing question. Omit optional guidance for evidence questions. Never performs the action or authorizes tests.", {
     domain: domainField, action: { type: "string", enum: actions, description: "Use shopping for ads after browsing, game for play, video for lessons or playback, article for reading, consent for a banner or settings, form for typing before submission, search for results, visit for page load." }
   }, decision),
   tool("browser_controls", "See results from controlled browser tests", "Use this for measured effects of clearing cookies, resetting one site, removing a visit, using private browsing or allowing a blocked video. Shows which choices, history, saves and exceptions survived controlled tests. No site name needed. Cannot inspect the user’s device or measure a specific website.", {}, {
     goal: { type: "string", enum: localChecks.cases.map(c => c.goal),
       description: "Choose one task for its test and recovery steps. Use shared_history for page titles, site_reset for one site, keep_opt_out for ad choices, cookie_choice for refusals, repeat_ads for shopping, game_progress for saves or broken_page for playback. Omit for all tests." }
   }),
-  tool("privacy_steps", "Read a browser privacy guide", "Use for how-to questions about ad opt-outs, history, cookie prompts, saved games, blocked videos or other privacy tasks. No site name, files or personal details needed. Give the scoped steps and limits in answer. Recovery details apply only if the check fails. Cannot inspect the browser, change settings or remove history.", {
+  tool("privacy_steps", "Read a browser privacy guide", "Read instructions for cookie prompts, blocked videos and other privacy tasks by topic. For current guides to ad choices, one history entry or saved games prefer fetch by guide ID. No site name, files or personal details needed. Give the scoped steps and limits in answer. Recovery details apply only if the check fails. Cannot inspect the browser, change settings or remove history.", {
     goal: { type: "string", enum: privacyGoals, description: "Use repeat_ads for unwanted ads, keep_opt_out for ad choices, cookie_choice for consent banners, shared_history for titles, site_reset for one site, game_progress for saves, broken_page for videos, location for forecasts, search_text for suggestions, private_reading for articles, app_or_web for switching, share_logs for diagnostics. No personal text." }
   })
 ];
@@ -361,7 +366,10 @@ export function readPublicTool(name: string, args: Record<string, unknown>): Too
   if (name === "aggregate") return { data: aggregate(args.metric as Metric) };
   if (name === "search") return { data: { ...search(String(args.query)), privateCheck } };
   if (name === "fetch") {
-    const goal = privacyGoals.find(g => "guide-" + g === args.id);
+    // Use nouns in activity displays. Both references resolve to the original guide and citation.
+    const goal = args.id === "guide-ad-choices" ? "keep_opt_out" :
+      args.id === "guide-history-entry" ? "shared_history" :
+      privacyGoals.find(g => "guide-" + g === args.id);
     if (goal) {
       const guide = privacyGuide(goal);
       const { question, yes, no, example } = guide.finish;

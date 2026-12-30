@@ -187,6 +187,52 @@ test("browser guidance is a read-only lookup, including the progress messages", 
   }
 });
 
+test("guide aliases preserve canonical responses and tool metadata describes read-only lookups", async () => {
+  const reads = {
+    "guide-ad-choices": "keep_opt_out",
+    "guide-history-entry": "shared_history",
+  };
+  const { result } = await (await post({ jsonrpc: "2.0", id: 1, method: "tools/list" })).json();
+  for (const name of ["fetch", "lookup", "privacy_steps", "check_action"]) {
+    const tool = result.tools.find((t: { name: string }) => t.name === name);
+    assert.match(tool.title, /^Read /);
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.match(tool._meta["openai/toolInvocation/invoked"], /(?:record|guide|published item) lookup complete/i);
+  }
+  const description = result.tools.find((t: { name: string }) => t.name === "fetch").description;
+  for (const [id, goal] of Object.entries(reads)) {
+    assert.ok(description.includes(id));
+    const current = await invoke("fetch", { id });
+    const guide = await invoke("privacy_steps", { goal });
+    assert.deepEqual(current, await invoke("fetch", { id: guide.id }));
+    assert.equal(current.answer, guide.answer);
+    assert.equal(current.metadata.source, guide.url);
+    assert.equal(current.metadata.reviewed, guide.reviewed);
+    assert.equal(current.access, guide.access);
+  }
+  for (const id of ["guide-ad-choices-extra", "guide-history-entry/extra", "guide-unknown"]) {
+    assert.ok(readPublicTool("fetch", { id }).error);
+  }
+});
+
+test("a domain lookup preserves form studies separately from the baseline typing check", async () => {
+  const withForms = new Set(studies.filter(s => s.action === "form").map(s => s.domain));
+  assert.ok(withForms.size > 0);
+  const domains = new Set(["target.com", "missing.example.org", ...withForms]);
+  for (const domain of domains) {
+    const site = await invoke("lookup", { domain });
+    const form = await invoke("check_action", { domain, action: "form" });
+    if (withForms.has(domain)) assert.ok(form.studies.length > 0, domain);
+    if (domain === "target.com") {
+      assert.equal(site.baseline.checks.keystrokes.status, "skipped");
+      assert.match(site.baseline.typingNote, /skipped.*unknown/i);
+    }
+    assert.deepEqual(site.studies.filter((s: { action: string }) => s.action === "form"), form.studies);
+    assert.equal(site.baseline?.typingNote, form.typingNote);
+    if (site.baseline) assert.equal(site.baseline.checks.keystrokes.status, form.typing.check.status);
+  }
+});
+
 test("the public connector does not log inputs, results or exception details to the console", async t => {
   const logs = (["log", "info", "warn", "error", "debug"] as const).map(level =>
     t.mock.method(console, level, () => {}));
@@ -1128,6 +1174,23 @@ test("partial positives, skipped and missing tests never manufacture a negative 
   for (const metric of ["gpc", "blocking", "history"] as const) {
     assert.deepEqual(summarize([visits[0]], metric).totals, { supported: 0, withheld: 0, missing: 1 });
   }
+});
+
+test("discovery distinguishes included guides from current guide lookups", async () => {
+  const legacy = await post({ jsonrpc: "2.0", id: 0, method: "initialize",
+    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  const discovery = await post(modern("server/discover"), { ...protocol, "Mcp-Method": "server/discover" });
+  for (const response of [legacy, discovery]) {
+    const { result } = await response.json();
+    assert.equal(result.instructions, catalog.instructions);
+    assert.match(result.instructions, /current source.*fetch.*guide-ad-choices.*guide-history-entry/i);
+    assert.match(result.instructions, /website-privacy skill.*review date/i);
+    assert.match(result.instructions, /privacy_steps.*other guide/i);
+    assert.match(result.instructions, /lookup.*form studies.*baseline/i);
+    assert.match(result.instructions, /before giving removal steps.*group.*unclear/i);
+  }
+  const guide = await invoke("privacy_steps", { goal: "shared_history" });
+  assert.match(guide.answer, /sync first.*stop if only a group.*remove only the matching entry/i);
 });
 
 test("modern discovery, immediate calls and legacy negotiation are stateless", async () => {
