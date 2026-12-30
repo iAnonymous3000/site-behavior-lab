@@ -6,6 +6,7 @@ import readerStudy from "../public/verification/reader-actions-2026-12-29.json";
 import outcomes from "../public/verification/privacy-outcomes-2026-12-29.json";
 import type { NetworkRequestRecord } from "./types";
 import { actionNames, choiceResult, studies, studyPage } from "./v3/cases/action-studies";
+import { checkAction, consentComparison } from "./v3/cases/action-evidence";
 import type { ScanReportV3 } from "./v3/schema";
 import * as catalog from "./v3/cases/catalog";
 import { metrics, summarize } from "./v3/cases/collection";
@@ -74,6 +75,116 @@ test("the plugin's example answers still have matching evidence and limits", asy
   assert.match(form.guidance[0].check, /own or have permission.*invented text/);
   const history = await invoke("privacy_steps", { goal: "shared_history" });
   assert.match(history.checklist.join(" "), /search history again.*recently closed/i);
+});
+
+test("the result leads with the dated evidence and its limits, ahead of optional advice", async () => {
+  const visit = await invoke("fetch", { id: "cdc-before-scroll" });
+  assert.ok(visit.answer.includes(visit.metadata.domain) && visit.answer.includes(visit.metadata.scope));
+  assert.match(visit.answer, /2026-12-19.*Request 49.*passive load.*Request 52.*scroll.*HTTP 204.*exact gap is unknown/s);
+  assert.doesNotMatch(visit.answer, /2026-12-21|Follow up|Request 51/);
+  const domain = await invoke("lookup", { domain: "cdc.gov" });
+  assert.match(domain.results.find((r: { id: string }) => r.id === visit.id).measured, /^2026-12-19/);
+  assert.match(domain.baseline.measured, /^2026-12-21/);
+  assert.match(domain.baseline.scope, /requests.*hosts.*companies/i);
+  assert.ok(Object.keys(domain).indexOf("results") < Object.keys(domain).indexOf("baseline"));
+
+  for (const s of studies.filter(s => s.choices)) {
+    const comparison = await invoke("compare", { domain: s.domain, condition: "consent" });
+    const record = await invoke("fetch", { id: s.id });
+    const action = await invoke("check_action", { domain: s.domain, action: "consent" });
+    const brief = record.answer;
+    for (const value of [s.publisher, s.locator, s.scope, s.finding]) assert.ok(brief.includes(value), s.id);
+    assert.match(brief, /saved.*caus.*recipients.*retention/i);
+    assert.equal(comparison.supported, s.choices!.rejectMinusAccept !== null);
+    for (const result of [comparison, record, action]) {
+      assert.equal(result.answer, brief);
+      assert.ok(Object.keys(result).indexOf("answer") < Object.keys(result).indexOf("guidance"));
+    }
+    if (!comparison.supported) {
+      assert.match(brief, /untested/);
+      assert.equal(comparison.counts, undefined);
+    }
+  }
+  for (const domain of ["mozilla.org", "no-pair.example.org"]) {
+    const other = await invoke("compare", { domain, condition: "consent" });
+    assert.equal(other.answer, undefined);
+  }
+  const complete = studies.find(s => s.choices?.afterRejectAndReload === 0 && s.choices.rejectMinusAccept !== null)!;
+  const incomplete = studies.find(s => s.choices && s.choices.rejectMinusAccept === null)!;
+  const second = { ...incomplete, domain: complete.domain };
+  const mixed = consentComparison([second, complete]);
+  assert.ok("study" in mixed);
+  assert.equal(mixed.study, complete.id);
+  assert.equal(mixed.counts?.afterRejectAndReload, 0);
+  assert.ok(mixed.answer?.includes(complete.locator) && !mixed.answer.includes(second.locator));
+  const neither = consentComparison([second, { ...second, id: "another-study", choices: choiceResult(1, null, 3) }]);
+  assert.equal(neither.supported, false);
+  assert.equal(neither.answer, undefined);
+});
+
+test("typing gaps survive alternative routes and never replace eligible outcomes", async () => {
+  const skipped = publications.filter(p => p.observations.checks.keystrokes.status === "skipped");
+  assert.ok(skipped.length);
+  for (const p of skipped) {
+    const { domain } = p;
+    const action = await invoke("check_action", { domain, action: "form" });
+    const site = await invoke("lookup", { domain });
+    const record = await invoke("fetch", { id: p.id });
+    assert.match(action.typingNote, /skipped.*unknown.*page load.*search result/i);
+    assert.equal(site.baseline.typingNote, action.typingNote);
+    assert.equal(record.typingNote, action.typingNote);
+    assert.ok(action.typingNote.includes(p.measured.slice(0, 10)));
+    assert.match(action.typingNote, /unknown from that visit/);
+    if (!action.studies.length) assert.equal(action.answer, action.typingNote);
+    assert.ok(Object.keys(action).indexOf("typingNote") < Object.keys(action).indexOf("guidance"));
+    assert.equal(action.relatedPageOnly, undefined);
+  }
+  const p = skipped[0];
+  const other = studies.find(s => s.action === "form" && s.coverage === "observed")!;
+  const both = checkAction(other.domain, "form", { ...p, domain: other.domain });
+  assert.equal(both.studyCoverage, "observed");
+  assert.ok(!("answer" in both));
+  assert.ok(both.studies.some(s => s.id === other.id));
+  assert.ok("typingNote" in both && both.typingNote?.includes("from that visit"));
+  const test = structuredClone(p);
+  test.observations.checks.keystrokes = { status: "complete", eligible: true, gaps: [] };
+  for (const count of [0, 1, null]) {
+    test.observations.typing = { fieldsTyped: 1, observedTransmissions: count };
+    const result = checkAction(test.domain, "form", test);
+    assert.ok(!("typingNote" in result));
+    assert.equal(result.typing?.observedTransmissions, count);
+  }
+  assert.ok(!("typingNote" in checkAction(p.domain, "shopping", p)));
+  assert.ok(!("typingNote" in checkAction("unknown.example.org", "form", undefined)));
+});
+
+test("browser guidance is a read-only lookup, including the progress messages", async () => {
+  const { result } = await (await post({ jsonrpc: "2.0", id: 1, method: "tools/list" })).json();
+  for (const tool of result.tools) {
+    for (const phase of ["invoking", "invoked"]) {
+      const label = tool._meta["openai/toolInvocation/" + phase];
+      assert.ok(label.length > 0 && label.length <= 64);
+      assert.match(label, tool.name === "propose" ? /preview/i : /read|lookup/i);
+      assert.doesNotMatch(label, /remov|cleared|renewed|deleted|changed/i);
+    }
+  }
+  for (const { goal } of agentIndex().privacySteps) {
+    const guide = await invoke("privacy_steps", { goal });
+    assert.match(guide.access, /cannot read or change.*history/i);
+    assert.match(guide.title, /^How to /);
+    assert.equal(guide.answer, (await invoke("fetch", { id: guide.id })).answer);
+    if (goal === "keep_opt_out" || goal === "shared_history") {
+      assert.equal(guide.answer, (await invoke("browser_controls", { goal })).guidance[0].answer);
+    }
+    if (goal === "keep_opt_out") {
+      assert.match(guide.answer, /same browser profile.*stop.*only.*missing.*save.*reopen.*unrelated.*prove/i);
+      assert.doesNotMatch(guide.check, /other devices|account settings|reject all/i);
+    } else if (goal === "shared_history") {
+      assert.match(guide.answer, /sync.*other devices.*only.*cookies.*search history again.*recently closed/i);
+    } else {
+      assert.equal(guide.answer, [guide.risk, ...guide.checklist, guide.limit].join(" "));
+    }
+  }
 });
 
 test("the public connector does not log inputs, results or exception details to the console", async t => {
@@ -250,9 +361,15 @@ test("each activity has one citable record with a publisher and an explicit scop
     assert.equal(coverage === "context", kind === "statement");
     assert.equal(record.url, studyPage + "#" + id);
     const answer = await invoke("check_action", { domain, action });
+    const original = checkAction(domain, action, publications.find(p => p.domain === domain));
+    // Optional guidance must never replace any field of the original evidence.
+    for (const [key, value] of Object.entries(original)) {
+      assert.deepEqual(answer[key], JSON.parse(JSON.stringify(value)), id + " " + key);
+    }
     assert.deepEqual(answer.studies.find((s: { id: string }) => s.id === id), record);
     assert.ok(answer.studies.every((s: { action: string }) => s.action === action));
     const doc = await invoke("fetch", { id });
+    assert.equal(doc.measured, record.measured);
     assert.deepEqual(doc.metadata, record);
     assert.ok(doc.text.includes(limit) && doc.text.includes(finding) && doc.text.includes(source));
     if (record.practicalStep) assert.ok(doc.text.includes("Practical suggestion · " + record.practicalStep));
@@ -462,6 +579,8 @@ test("every task offers a local check, recovery and a safe way to describe a pro
   assert.match(reset.checklist.join(" "), /reset.*(restore|reapply).*reopen/i);
   assert.match(reset.finish.no, /opt-out/);
   const refusal = await invoke("privacy_steps", { goal: "cookie_choice" });
+  assert.doesNotMatch(refusal.answer, /can reduce tracking/i);
+  assert.doesNotMatch((await invoke("fetch", { id: refusal.id })).text, /can reduce tracking/i);
   assert.match(refusal.finish.no, /reject.*again/i);
   const save = await invoke("privacy_steps", { goal: "game_progress" });
   assert.match(save.finish.no, /original profile/);

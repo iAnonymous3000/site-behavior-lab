@@ -31,6 +31,19 @@ export function studyCitation(s: Study) {
   return { ...s, reviewed: reviewedOn(s), url: studyPage + "#" + s.id };
 }
 
+// Reuse the publisher's units, gaps and exact locator on every path to a
+// banner study. A recorded zero, a missing arm and a saved choice differ.
+function savedState(choices: NonNullable<Study["choices"]>) {
+  return choices.savedStateVerified ? "The saved preference was verified." :
+    "The study did not independently verify that the preference was saved.";
+}
+
+export function choiceAnswer(s: Study) {
+  if (!s.choices) return {};
+  return { answer: [s.publisher + " · " + s.locator + ".", s.scope, s.finding, savedState(s.choices),
+    "These detections cannot establish cause, effectiveness, data recipients or retention.", s.source].join(" ") };
+}
+
 export function studyText(s: Study) {
   return [s.kind === "statement" ? "Operator statement only" : s.publisher + " · " + s.coverage,
     s.scope, s.finding, s.limit, s.measured ? "Measured " + s.measured : "Measurement date unknown",
@@ -55,6 +68,16 @@ export function activityCoverage() {
       additionalSites: additional.length, domains: additional.map(v => v.domain), indexRows: "/archivedVisits", limit: archiveLimit } };
 }
 
+// A skipped baseline probe says nothing about a separate activity study.
+export function typingGap(p: Published) {
+  const { checks, typing } = p.observations;
+  if (checks.keystrokes.status !== "skipped" || typing.fieldsTyped !== 0 ||
+      typing.observedTransmissions !== null) return {};
+  return { typingNote: "The " + p.measured.slice(0, 10) + " baseline skipped the typing test. " +
+    "Whether text was sent before submission is unknown from that visit. " +
+    "Neither page load traffic nor a search results page answers that question." };
+}
+
 // Keep action evidence separate even when the baseline happens to have
 // matching keywords (e.g. a policy referring to consent or a skipped probe).
 export function checkAction(domain: string, action: Action, p: Published | undefined) {
@@ -63,18 +86,26 @@ export function checkAction(domain: string, action: Action, p: Published | undef
   const status = records.find(s => s.coverage === "observed")?.coverage ??
     records.find(s => s.coverage === "partial")?.coverage ?? records[0]?.coverage ?? "missing";
   const hasProbe = action === "form" && p;
-  return { action, studies: records, studyCoverage: status,
+  const gap = hasProbe ? typingGap(p) : undefined;
+  const comparison = action === "consent" ? consentComparison(records) : undefined;
+  // A guide may mention what is technically possible. For a missing
+  // study, make the evidence gap as prominent as the optional guide.
+  const answer = comparison?.answer ?? (!records.length && gap?.typingNote);
+  return { action, ...gap, ...(answer && { answer }),
+    studies: records, studyCoverage: status,
     ...(action === "visit" && { historicalVisit: visit }),
     ...(hasProbe && { typing: { ...p.observations.typing, check: p.observations.checks.keystrokes,
       explanation: p.questions.find(q => q.topic === "typing")?.answer } }),
     limit: "Use the exact tested step and cite its publisher. Homepage traffic cannot establish behavior after an action. " +
       "Missing, untested and policy-only evidence cannot establish absence. Do not infer a person’s experience or unmeasured server activity.",
-    ...(action === "consent" && { comparison: consentComparison(records) }) };
+    ...(comparison && { comparison }) };
 }
 
 export function consentComparison(records: Study[]) {
-  const pair = records.find(s => s.action === "consent" && s.choices && s.choices.rejectMinusAccept !== null);
-  if (!pair) return { supported: false, reason: "No eligible pair of reject and accept traffic measurements. Check the recorded clicks, saved settings and comparison limits separately." };
-  return { supported: true, study: pair.id, counts: pair.choices,
-    limit: "Descriptive difference in the publisher’s tracker counts after reload. Saving the setting was not independently verified. No causal inference." };
+  const banners = records.filter(s => s.action === "consent" && s.choices);
+  const pair = banners.find(s => s.choices && s.choices.rejectMinusAccept !== null);
+  if (!pair?.choices) return { ...(banners.length === 1 && choiceAnswer(banners[0])), supported: false,
+    reason: "No eligible pair of reject and accept traffic measurements. Check the recorded clicks, saved settings and comparison limits separately." };
+  return { ...choiceAnswer(pair), supported: true, study: pair.id, counts: pair.choices,
+    limit: "Descriptive difference in the publisher’s tracker counts after reload. " + savedState(pair.choices) + " No causal inference." };
 }

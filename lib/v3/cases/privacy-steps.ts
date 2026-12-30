@@ -208,6 +208,33 @@ export function privacyStep(goal: PrivacyGoal) {
     url: "https://sitebehavior.org" + stepsPath + "#" + goal };
 }
 
+// Put the decision and stopping point together. Recovery details below
+// apply only when the local check fails, never as additional defaults.
+const taskAdvice: Partial<Record<PrivacyGoal, string>> = {
+  keep_opt_out: "In the same browser profile, open the site’s privacy settings and check your specific ad opt-out. " +
+    "If it is active, stop. Renew only that choice if it is missing, save, then reopen the settings to verify. " +
+    "Leave unrelated settings alone. A saved choice does not prove the site honors it.",
+  shared_history: "Check history sync first. Deletion can affect other devices. In History, find the exact visit and " +
+    "remove only that entry. Leave cookies and other visits alone. Search History again to verify, then check recently closed tabs separately."
+};
+
+export function privacyGuide(goal: PrivacyGoal) {
+  const guide = privacyStep(goal);
+  const risk = goal === "cookie_choice" ?
+    "Rejecting optional cookies may leave some requests in place. Deleting site data or closing a private session can discard the choice." :
+    guide.risk;
+  return {
+    access: "Read-only guide. This service cannot read or change your browser history, cookies or settings.",
+    answer: taskAdvice[goal] ?? [risk, ...guide.checklist, guide.limit].join(" "),
+    ...guide, risk, title: "How to " + guide.title[0].toLowerCase() + guide.title.slice(1),
+    // The general page also covers other devices. This task is limited to
+    // the choice in the current profile unless the reader asks for more.
+    ...(goal === "keep_opt_out" && {
+      check: "If clearing cookies erased this choice, set any missing opt-out again, save and reopen the settings in this profile. Leave an active choice alone."
+    })
+  };
+}
+
 // Match tasks separately from the evidence. Never return the query
 // or turn advice into evidence of how any particular website behaves.
 // Keep the object and the operation distinct. For example, "video" or
