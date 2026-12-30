@@ -19,7 +19,7 @@ export type Study = {
   id: string; domain: string; action: Action; title: string;
   kind: "lab" | "external" | "statement";
   coverage: "observed" | "partial" | "untested" | "context";
-  publisher: string; source: string; locator: string;
+  publisher: string; source: string; sourceTitle?: string; sourceScope?: string; locator: string;
   measured: string | null; published?: string; scope: string; finding: string; limit: string;
   rows?: string[]; sha256?: string; choices?: ReturnType<typeof choiceResult>;
   reviewed?: string; practicalStep?: string; guide?: PrivacyGoal;
@@ -143,8 +143,10 @@ function shoppingStudy(domain: string, finding: string): Study {
 
 function formStudy(domain: string, destination: string, detail: string): Study {
   return { domain, id: "field-" + domain, action: "form", kind: "external", coverage: "observed",
-    title: "A test email before form submission", measured: null, published: "2022",
+    title: "A test email before form submission", measured: null, published: "2022", reviewed: "2026-12-29",
+    sourceTitle: "Leaky Forms: A Study of Email and Password Exfiltration Before Form Submission",
     publisher: "Senol et al. · USENIX Security 2022", source: "https://www.usenix.org/system/files/sec22-senol.pdf",
+    sourceScope: "The study observed a hash of a filled test address. It cannot establish when individual characters left the browser. US and EU describe crawl locations. The sites could be based elsewhere.",
     locator: "Table 4 · US desktop column · " + domain, scope: "Historical US desktop experiment. No banner action. No form submission.",
     finding: "Researchers reported a request to " + destination + " containing " + detail + " before submission.",
     limit: "Only the tested form and period. This cannot establish current behavior, what happened to a person’s input or what the recipient stored." };

@@ -5,7 +5,7 @@ import { cases, ledger, sourceAt } from "./questions";
 
 const measures = {
   network: "Recorded request rows. Complete totals require both a complete log and a qualified visit. Requests alone do not confirm delivery.",
-  typing: "Observed transmissions of synthetic values before submission. Only an exercised, eligible test can support a measured zero. A match cannot establish receipt.",
+  typing: "Observed transmissions of synthetic values before submission. Only an exercised, eligible test can support a measured zero. A match cannot establish receipt. These baseline totals exclude separate form studies. Skipped tests cannot answer whether typed text was sent.",
   outside_hosts: "Distinct third-party hosts per visit with a final 2xx response. Excludes preflights, blocked rows and service-worker responses. Responses can be cached.",
   same_site_analytics: "Same-site requests matching analytics or ad patterns. Incomplete inspection can hide additional requests.",
   tracking: "Third-party requests classified as tracking. Classification cannot establish intent or delivery.",
