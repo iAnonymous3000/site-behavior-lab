@@ -7,7 +7,7 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "2396ceb8fe42f152573cc86c764e1d2ee5d99cfbd38ca0c6c65e3dbf030ec0e0"
+      "sha256": "a8831a556c05ab9f5fc4d1f1074406d1dddc252ac3f7465717bc98f208f114aa"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
@@ -891,13 +891,13 @@
     },
     {
       "name": "@isaacs/nonrecursive-glob-match",
-      "version": "1.1.0",
+      "version": "1.1.14",
       "lockPath": "node_modules/@isaacs/nonrecursive-glob-match",
       "license": "BlueOak-1.0.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.0.tgz",
-      "integrity": "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==",
+      "resolved": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.14.tgz",
+      "integrity": "sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==",
       "developmentOnly": true,
       "optional": false
     },
@@ -1827,13 +1827,13 @@
     },
     {
       "name": "brace-expansion",
-      "version": "5.1.2",
+      "version": "5.1.6",
       "lockPath": "node_modules/brace-expansion",
       "license": "MIT",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.2.tgz",
-      "integrity": "sha512-ELhY3JEerIBbhgW+rh0/8glkZAaMqn1x3BAvp3yTULSEGozMK/5PT6WTdBgsdvJqwwmv7MAQNOydfYbvK1Vgfw==",
+      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.6.tgz",
+      "integrity": "sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==",
       "developmentOnly": true,
       "optional": false
     },
@@ -2079,13 +2079,13 @@
     },
     {
       "name": "minimatch",
-      "version": "11.0.10",
+      "version": "11.0.31",
       "lockPath": "node_modules/minimatch",
       "license": "BlueOak-1.0.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
-      "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.31.tgz",
+      "integrity": "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==",
       "developmentOnly": true,
       "optional": false
     },
