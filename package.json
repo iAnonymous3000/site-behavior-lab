@@ -169,7 +169,7 @@
     "ajv": "8.20.0",
     "miniflare": "5.20261217.1",
     "pdfjs-dist": "^6.5.438",
-    "ts-json-schema-generator": "2.10.0",
+    "ts-json-schema-generator": "3.0.0",
     "typescript": "^7.1.2",
     "undici": "8.14.1",
     "wrangler": "^4.177.0",
